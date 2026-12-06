@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -26,15 +26,7 @@ namespace DHT11
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
         private SerialPort _serialPort;
-        private List<double> _tempHistory = new List<double>();
-        private List<double> _humHistory = new List<double>();
-        private List<double> _waterHistory = new List<double>();  // 土壤湿度历史数据
-        private List<double> _lightHistory = new List<double>();  // 光照强度历史数据
-        private List<string> _timestampHistory = new List<string>();
-        private List<string> _alarmTypeHistory = new List<string>();
-        private List<string> _airQualityHistory = new List<string>();  // 空气质量历史
-        private List<string> _servoStatusHistory = new List<string>();  // 窗户状态历史
-        private List<string> _motorStatusHistory = new List<string>();  // 风扇状态历史
+        private readonly List<FrameData> _history = new List<FrameData>();
         private const int MaxHistoryPoints = 100;
         private const int MaxLogTextLength = 60000;   // 日志框最大字符数, 超过后砍掉前一半, 防止长时间运行后无限膨胀
         private int _logCharCount = 0;                // 已写入日志的字符数(记账用, 避免每帧读 logTextBox.TextLength 的 O(n))
@@ -53,10 +45,15 @@ namespace DHT11
         private RoundedButton exportButton;
         private Label tempLabel;
         private Label humLabel;
+        private Label tempWarningLabel;
+        private Label humWarningLabel;
+        private Label soilWarningLabel;
         private Panel chartPanel;
         private Label portLabel;
         private Label baudRateLabel;
         private Label lblStatus;
+        private Label reportStatusLabel;
+        private Label modeFeedbackLabel;
         private TextBox logTextBox;
         private Label logLabel;
         private Label chartLabel;
@@ -131,13 +128,15 @@ namespace DHT11
 
         // 数据格式解析配置：固件固定使用 STM32 格式 (Temp:XXC Humi:XX%RH ...), 无需运行时切换
 
-        // 新增数据字段
-        private int _waterLevel = 0;
-        private int _lightLevel = 0;  // 光照强度百分比(固件 Light:%d%% 字段)
-        private string _servoStatus = "OFF";
-        private string _motorStatus = "OFF";
-        private string _airQuality = "nice";
-        private string _modeStatus = "AUTO";  // 控制模式(固件 Mode:AUTO/MAN 字段, 供小程序回显)
+        private static readonly TimeSpan ReportTimeout = TimeSpan.FromSeconds(10);
+        private readonly System.Windows.Forms.Timer _reportTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        private DateTime? _lastReportAt;
+        private bool _awaitingFrame;
+        private int _serialSession;
+        private string _modeStatus;
+        private string _pendingMode;
+        private DateTime _modeRequestedAt;
+        private string _modeFeedback;
 
         // MQTT客户端和配置
         private IMqttClient _mqttClient;
@@ -158,10 +157,11 @@ namespace DHT11
             AppIcon.Apply(this);
 
             InitializeSerialPort();
-            InitializeChart();
             InitializeCustomComponents();
             InitializeMqttClient();
             LoadAvailablePorts();
+            _reportTimer.Tick += (s, e) => RefreshReportStatus();
+            _reportTimer.Start();
         }
 
         // ==================== 布局度量 ====================
@@ -458,6 +458,12 @@ namespace DHT11
             };
             mqttAutoPublishCheckBox.CheckedChanged += MqttAutoPublishCheckBox_CheckedChanged;
 
+            reportStatusLabel = new Label
+            {
+                AutoSize = true, Text = "等待设备上报", Font = fieldFont,
+                ForeColor = textSecondaryColor, BackColor = Color.Transparent
+            };
+
             connectPanel.Controls.AddRange(new Control[] {
                 portLabel, comPortComboBox, refreshButton,
                 baudRateLabel, baudRateComboBox,
@@ -484,94 +490,72 @@ namespace DHT11
 
             _cards.Clear();
 
-            const float numFont = 17F;   // 数值型读数
-            const float txtFont = 13F;   // 状态型读数(正常/关闭/开启…)
-
-            _cards.Add(CreateSensorCard("温度", "°C", "--.-", dangerColor, numFont, "ICON\\温度.png",
+            _cards.Add(CreateSensorCard("温度", "°C", "--.-", "ICON\\温度.png",
                 out tempLabel, out tempIconPictureBox));
-            _cards.Add(CreateSensorCard("湿度", "%RH", "--.-", primaryColor, numFont, "ICON\\湿度.png",
+            _cards.Add(CreateSensorCard("湿度", "%RH", "--.-", "ICON\\湿度.png",
                 out humLabel, out humIconPictureBox));
-            _cards.Add(CreateSensorCard("土壤湿度", "%", "--", warningColor, numFont, "ICON\\水位.png",
+            _cards.Add(CreateSensorCard("土壤湿度", "%", "--", "ICON\\水位.png",
                 out waterLabel, out waterIconPictureBox));
-            _cards.Add(CreateSensorCard("光照强度", "%", "--", Color.FromArgb(234, 160, 0), numFont, "ICON\\光照.png",
+            _cards.Add(CreateSensorCard("光照强度", "%", "--", "ICON\\光照.png",
                 out lightLabel, out lightIconPictureBox));
-            _cards.Add(CreateSensorCard("空气质量", "", "nice", successColor, txtFont, "ICON\\空气质量优状态.png",
+            _cards.Add(CreateSensorCard("空气质量", "", "待上报", "ICON\\空气质量优状态.png",
                 out airQualityLabel, out airQualityIconPictureBox));
-            _cards.Add(CreateSensorCard("窗户", "", "关闭", darkColor, txtFont, "ICON\\窗户-关状态.png",
+            _cards.Add(CreateSensorCard("窗户", "", "待上报", "ICON\\窗户-关状态.png",
                 out servoLabel, out windowIconPictureBox));
-            _cards.Add(CreateSensorCard("风扇", "", "关闭", darkColor, txtFont, "ICON\\风扇-关状态.png",
+            _cards.Add(CreateSensorCard("风扇", "", "待上报", "ICON\\风扇-关状态.png",
                 out motorLabel, out fanIconPictureBox));
-            _cards.Add(CreateSensorCard("蜂鸣器", "", "静音", darkColor, txtFont, "ICON\\蜂鸣器-关状态.png",
+            _cards.Add(CreateSensorCard("蜂鸣器", "", "待上报", "ICON\\蜂鸣器-关状态.png",
                 out buzzerLabel, out buzzerIconPictureBox));
 
+            tempWarningLabel = AddSensorWarning(tempLabel.Parent);
+            humWarningLabel = AddSensorWarning(humLabel.Parent);
+            soilWarningLabel = AddSensorWarning(waterLabel.Parent);
             this.Controls.Add(cardsPanel);
         }
 
-        /// <summary>
-        /// 创建一张读数卡片: 图标 + 名称 + (单位) + 读数。
-        /// 单位标签按名称的实际像素宽度紧跟在名称右侧, 避免不同字数下重叠或离太远。
-        /// </summary>
-        private CardPanel CreateSensorCard(string title, string unit, string initialValue, Color accent,
-                                           float valueFontSize, string iconFile,
+        private CardPanel CreateSensorCard(string title, string unit, string initialValue, string iconFile,
                                            out Label valueLabel, out PictureBox iconBox)
         {
-            CardPanel card = new CardPanel
-            {
-                Location = new Point(0, 0),
-                Size = new Size(160, CardHeight),
-                Radius = 10,
-                ShowAccent = true,
-                AccentColor = accent
-            };
-
+            var card = new CardPanel { Size = new Size(160, CardHeight), Radius = AppTheme.RadiusCard };
+            bool hasUnit = unit.Length > 0;
             iconBox = new PictureBox
             {
-                Location = new Point(12, (CardHeight - 34) / 2),
-                Size = new Size(34, 34),
+                Location = new Point(12, 12),
+                Size = new Size(24, 24),
                 SizeMode = PictureBoxSizeMode.Zoom,
                 BackColor = Color.Transparent,
                 Image = LoadIconSafely(iconFile)
             };
-
-            Font titleFont = new Font("微软雅黑", 9F);
-
-            Label titleLabel = new Label
+            var titleLabel = new Label
             {
-                Location = new Point(54, 14),
+                Location = new Point(40, 16),
                 AutoSize = true,
                 Text = title,
-                Font = titleFont,
+                Font = AppTheme.FontUi(9F),
                 ForeColor = textSecondaryColor,
                 BackColor = Color.Transparent
             };
-
-            valueLabel = new Label
+            var reading = new Label
             {
-                Location = new Point(52, 33),
-                Size = new Size(100, 34),
+                Location = new Point(12, 42),
+                AutoSize = true,
                 Text = initialValue,
-                // 数值卡用 Consolas 等宽数字; 状态卡(无单位)保留微软雅黑
-                Font = string.IsNullOrEmpty(unit)
-                    ? AppTheme.FontUi(valueFontSize, bold: true)
-                    : new Font("Consolas", valueFontSize, FontStyle.Bold),
-                ForeColor = accent,
-                TextAlign = ContentAlignment.MiddleLeft,
+                Font = hasUnit ? AppTheme.FontNumeric(16F) : AppTheme.FontUi(14F, bold: true),
+                ForeColor = hasUnit ? darkColor : textSecondaryColor,
+                AccessibleName = hasUnit ? $"{title}（{unit}）" : title,
                 BackColor = Color.Transparent
             };
+            valueLabel = reading;
+            card.Controls.AddRange(new Control[] { iconBox, titleLabel, reading });
 
-            card.Controls.Add(iconBox);
-            card.Controls.Add(titleLabel);
-            card.Controls.Add(valueLabel);
-
-            if (!string.IsNullOrEmpty(unit))
+            if (hasUnit)
             {
-                int titlePixelWidth = TextRenderer.MeasureText(title, titleFont).Width;
-                Label unitLabel = new Label
+                var unitLabel = new Label
                 {
-                    Location = new Point(54 + titlePixelWidth + 4, 17),
+                    Location = new Point(12, 72),
                     AutoSize = true,
                     Text = unit,
-                    Font = new Font("Arial", 8.5F),
+                    Font = AppTheme.FontUi(8F),
                     ForeColor = textSecondaryColor,
                     BackColor = Color.Transparent
                 };
@@ -580,6 +564,24 @@ namespace DHT11
 
             cardsPanel.Controls.Add(card);
             return card;
+        }
+
+        private Label AddSensorWarning(Control card)
+        {
+            var label = new Label
+            {
+                Location = new Point(53, 71), AutoSize = true,
+                Font = AppTheme.FontUi(8.5F, bold: true), ForeColor = dangerColor,
+                BackColor = Color.Transparent
+            };
+            card.Controls.Add(label);
+            return label;
+        }
+
+        private void ShowSensorWarning(Label reading, Label warning, string text)
+        {
+            warning.Text = text;
+            reading.ForeColor = text.Length > 0 ? dangerColor : darkColor;
         }
 
         // ========== 设备控制条: 模式分段控件 + 窗户/风扇手动控制(8px 网格排布) ==========
@@ -606,9 +608,9 @@ namespace DHT11
 
             modeStatusLabel = new Label
             {
-                Location = new Point(96, 26),
+                Location = new Point(96, 14),
                 AutoSize = true,
-                Text = "● 自动模式",
+                Text = "● 待上报",
                 Font = new Font("微软雅黑", 9F),
                 ForeColor = successColor,
                 BackColor = Color.Transparent
@@ -620,12 +622,15 @@ namespace DHT11
                 Location = new Point(196, 16),
                 Size = new Size(192, 32),
                 Items = new[] { "自动模式", "手动模式" },
-                SelectedIndex = 0
+                SelectedIndex = -1,
+                Enabled = false
             };
-            modeSegment.SelectedChanged += (s, e) =>
+            modeSegment.SelectionRequested += RequestMode;
+            modeFeedbackLabel = new Label
             {
-                if (modeSegment.SelectedIndex == 0) ModeAutoButton_Click(s, e);
-                else ModeManualButton_Click(s, e);
+                Location = new Point(96, 36), AutoSize = true,
+                Font = new Font("微软雅黑", 9F), ForeColor = warningColor,
+                BackColor = Color.Transparent
             };
 
             // 天窗组: 开=实心 / 关=空心, 两键等宽并排(间距 8px)
@@ -651,7 +656,7 @@ namespace DHT11
             motorOffButton.TextColor = AppTheme.Primary;
 
             devicePanel.Controls.AddRange(new Control[] {
-                deviceTitle, modeStatusLabel, modeSegment,
+                deviceTitle, modeStatusLabel, modeFeedbackLabel, modeSegment,
                 servoOnButton, servoOffButton,
                 motorOnButton, motorOffButton
             });
@@ -714,7 +719,7 @@ namespace DHT11
             };
 
             this.Controls.AddRange(new Control[] {
-                chartLabel, chartPanel, logLabel, autoScrollCheckBox, logTextBox
+                chartLabel, reportStatusLabel, chartPanel, logLabel, autoScrollCheckBox, logTextBox
             });
         }
 
@@ -750,33 +755,39 @@ namespace DHT11
 
             // ---------- 2. 连接配置卡片 ----------
             int connectTop = HeaderHeight + GapBlock;
-            connectPanel.SetBounds(PadOuter, connectTop, innerWidth, ConnectHeight);
+            int cardWidth = innerWidth;
+            exportButton.Location = new Point(cardWidth - 16 - exportButton.Width, 34);
+            clearButton.Location = new Point(exportButton.Left - 8 - clearButton.Width, 34);
 
-            int cardWidth = connectPanel.Width;
-            if (exportButton != null && clearButton != null)
-            {
-                exportButton.Location = new Point(cardWidth - 16 - exportButton.Width, 34);
-                clearButton.Location = new Point(exportButton.Left - 8 - clearButton.Width, 34);
-            }
-            if (mqttAutoPublishCheckBox != null)
-            {
-                mqttAutoPublishCheckBox.Location = new Point(cardWidth - 16 - mqttAutoPublishCheckBox.Width, 102);
-            }
+            int checkLeft = cardWidth - 16 - mqttAutoPublishCheckBox.Width;
+            int statusWidth = TextRenderer.MeasureText("● 连接失败", mqttStatusLabel.Font).Width;
+            int shrink = Math.Min(120, Math.Max(0, 728 + statusWidth + 12 - checkLeft));
+            int fieldReduction = shrink / 3;
+            mqttBrokerTextBox.Width = 180 - fieldReduction;
+            mqttTopicLabel.Left = mqttTopicTextBox.Left = 212 - fieldReduction;
+            mqttTopicTextBox.Width = 140 - fieldReduction;
+            mqttSubscribeTopicLabel.Left = mqttSubscribeTopicTextBox.Left = 368 - 2 * fieldReduction;
+            mqttSubscribeTopicTextBox.Width = 140 - (shrink - 2 * fieldReduction);
+            mqttConnectButton.Left = 526 - shrink;
+            mqttDisconnectButton.Left = 626 - shrink;
+            mqttStatusLabel.Left = 728 - shrink;
+            bool wrapMqtt = mqttStatusLabel.Left + statusWidth + 12 > checkLeft;
+            mqttAutoPublishCheckBox.Location = new Point(checkLeft, wrapMqtt ? 132 : 102);
+
+            int connectHeight = ConnectHeight + (wrapMqtt ? 26 : 0);
+            connectPanel.SetBounds(PadOuter, connectTop, innerWidth, connectHeight);
 
             // ---------- 3. 卡片行 (等分) ----------
-            int cardsTop = connectTop + ConnectHeight + GapBlock;
+            int cardsTop = connectTop + connectHeight + GapBlock;
             cardsPanel.SetBounds(PadOuter, cardsTop, innerWidth, CardHeight);
 
-            const int cardGap = 6;
+            const int cardGap = 8;
             int cardCount = _cards.Count;
             if (cardCount > 0)
             {
                 int eachWidth = (innerWidth - cardGap * (cardCount - 1)) / cardCount;
-                if (eachWidth < 110) eachWidth = 110;
                 for (int i = 0; i < cardCount; i++)
-                {
                     _cards[i].SetBounds(i * (eachWidth + cardGap), 0, eachWidth, CardHeight);
-                }
             }
 
             // ---------- 4. 设备控制条(分段控件与四颗按钮右对齐, 组间距 16px) ----------
@@ -798,7 +809,7 @@ namespace DHT11
             int labelTop = contentTop;
             int panelTop = contentTop + SectionLabelHeight;
             int panelHeight = windowHeight - panelTop - PadOuter;
-            if (panelHeight < 200) panelHeight = 200;
+            panelHeight = Math.Max(1, panelHeight);
 
             int available = innerWidth - GapBlock;
             int chartWidth = (int)(available * 0.58);
@@ -806,6 +817,8 @@ namespace DHT11
             int logWidth = available - chartWidth;
 
             if (chartLabel != null) chartLabel.Location = new Point(PadOuter + 4, labelTop + 2);
+            int reportWidth = TextRenderer.MeasureText("上次数据 00:00:00", reportStatusLabel.Font).Width;
+            reportStatusLabel.Location = new Point(PadOuter + chartWidth - reportWidth - 4, labelTop + 3);
             if (logLabel != null) logLabel.Location = new Point(logLeft + 4, labelTop + 2);
             if (autoScrollCheckBox != null)
             {
@@ -828,8 +841,10 @@ namespace DHT11
             if (banner != null)
             {
                 float scale = Math.Max((float)full.Width / banner.Width, (float)full.Height / banner.Height);
-                int w = (int)(banner.Width * scale), h = (int)(banner.Height * scale);
-                RectangleF srcWin = new RectangleF((w - full.Width) / 2f, (h - full.Height) / 2f, full.Width, full.Height);
+                float sourceWidth = full.Width / scale;
+                float sourceHeight = full.Height / scale;
+                var srcWin = new RectangleF((banner.Width - sourceWidth) / 2f,
+                    (banner.Height - sourceHeight) / 2f, sourceWidth, sourceHeight);
                 g.DrawImage(banner, full, srcWin.X, srcWin.Y, srcWin.Width, srcWin.Height, GraphicsUnit.Pixel);
             }
 
@@ -1065,7 +1080,7 @@ namespace DHT11
         }
 
         // 更新报警状态
-        private void UpdateAlarmStatus(double temp, double hum)
+        private void UpdateAlarmStatus(double? temp, double? hum)
         {
             // 检查温度报警(统一阈值: >26°C, 与固件/小程序一致)
             bool tempAlarmNew = (temp > _tempMax);
@@ -1080,7 +1095,7 @@ namespace DHT11
                 else
                 {
                     tempIconPictureBox.Image = LoadIconSafely("ICON\\温度.png");
-                    LogMessage($"✓ 温度恢复正常: {temp:F1}°C", successColor);
+                    if (temp.HasValue) LogMessage($"✓ 温度恢复正常: {temp:F1}°C", successColor);
                 }
             }
 
@@ -1097,32 +1112,23 @@ namespace DHT11
                 else
                 {
                     humIconPictureBox.Image = LoadIconSafely("ICON\\湿度.png");
-                    LogMessage($"✓ 湿度恢复正常: {hum:F1}%", successColor);
+                    if (hum.HasValue) LogMessage($"✓ 湿度恢复正常: {hum:F1}%", successColor);
                 }
             }
         }
 
         // 获取当前报警类型(统一阈值方案, 与STM32固件/微信小程序保持一致)
         // 报警条件: 温度>26°C / 湿度>85%RH / 土壤湿度>40% / 空气污染
-        private string GetAlarmType(double temp, double hum)
+        private string GetAlarmType(FrameData frame)
         {
-            bool tempAlarm = (temp > _tempMax);
-            bool humAlarm = (hum > _humMax);
-            bool soilAlarm = (_waterLevel > _soilMax);
-            bool airAlarm = (_airQuality == "bad");
-
-            if (tempAlarm && humAlarm)
-                return "温度湿度报警";
-            else if (tempAlarm)
-                return "温度报警";
-            else if (humAlarm)
-                return "湿度报警";
-            else if (soilAlarm)
-                return "土壤过湿报警";
-            else if (airAlarm)
-                return "空气污染报警";
-            else
-                return "正常";
+            bool tempAlarm = frame.Temp > _tempMax;
+            bool humAlarm = frame.Hum > _humMax;
+            if (tempAlarm && humAlarm) return "温度湿度报警";
+            if (tempAlarm) return "温度报警";
+            if (humAlarm) return "湿度报警";
+            if (frame.Soil > _soilMax) return "土壤过湿报警";
+            if (frame.Air == "bad") return "空气污染报警";
+            return frame.Warning ? "设备报警" : "正常";
         }
 
         private void InitializeSerialPort()
@@ -1141,14 +1147,6 @@ namespace DHT11
                 NewLine = "\r\n"  // 设置换行符为\r\n
             };
             _serialPort.DataReceived += SerialPort_DataReceived;
-        }
-
-        private void InitializeChart()
-        {
-            _tempHistory.Clear();
-            _humHistory.Clear();
-            _waterHistory.Clear();
-            _lightHistory.Clear();
         }
 
         private void LoadAvailablePorts()
@@ -1213,8 +1211,11 @@ namespace DHT11
                 if (int.TryParse(baudRateComboBox.SelectedItem.ToString(), out int br))
                     _serialPort.BaudRate = br;
 
-                _serialPort.Open();
                 _receivedBuffer.Clear();
+                _awaitingFrame = true;
+                Interlocked.Increment(ref _serialSession);
+                _serialPort.Open();
+                RefreshReportStatus();
 
                 openButton.Enabled = false;
                 closeButton.Enabled = true;
@@ -1249,6 +1250,9 @@ namespace DHT11
 
         private void CloseSerialPort()
         {
+            Interlocked.Increment(ref _serialSession);
+            _pendingMode = null;
+            _modeFeedback = null;
             try
             {
                 if (_serialPort != null && _serialPort.IsOpen)
@@ -1270,60 +1274,39 @@ namespace DHT11
 
             lblStatus.Text = "● 未连接";
             lblStatus.ForeColor = Color.Gray;
+            RefreshReportStatus();
         }
 
         private void ClearButton_Click(object sender, EventArgs e)
         {
-            _tempHistory.Clear();
-            _humHistory.Clear();
-            _waterHistory.Clear();
-            _lightHistory.Clear();
-            _timestampHistory.Clear();
-            _alarmTypeHistory.Clear();
-            _airQualityHistory.Clear();
-            _servoStatusHistory.Clear();
-            _motorStatusHistory.Clear();
-
-            // 修复: 原来只清历史 list, 不清日志框 —— 按钮叫"清空"但日志一直留着且无限膨胀(UpdateLogTextBox
-            //       每次 ScrollToCaret 都是 O(n), 跑几小时会明显卡顿)。这里把日志框一并清掉并重置长度计数。
+            _history.Clear();
+            _lastReportAt = null;
+            _modeStatus = _pendingMode = _modeFeedback = null;
             logTextBox.Clear();
             _logCharCount = 0;
 
-            // 修复: 原来也不重置"最新状态", 清空后界面仍显示上一次的土壤/光照/空气质量/舵机/风扇,
-            //       图标还停在报警状态。统一复位到初始值, 让界面与"无数据"一致。
-            _waterLevel = 0;
-            _lightLevel = 0;
-            _airQuality = "nice";
-            _servoStatus = "OFF";
-            _motorStatus = "OFF";
-            _tempAlarm = false;
-            _humAlarm = false;
-
-            tempLabel.Text = "--.-";
-            humLabel.Text = "--.-";
-            waterLabel.Text = "--";
-            lightLabel.Text = "--";
-            airQualityLabel.Text = "nice";
-            airQualityLabel.ForeColor = successColor;
-            servoLabel.Text = "关闭";
-            motorLabel.Text = "关闭";
-
-            // 图标全部复位到正常态(直接取缓存, 已解码过的不会重复读盘)
-            TrySetIcon(tempIconPictureBox, "ICON\\温度.png");
-            TrySetIcon(humIconPictureBox, "ICON\\湿度.png");
+            tempLabel.Text = humLabel.Text = "--.-";
+            waterLabel.Text = lightLabel.Text = "--";
+            airQualityLabel.Text = servoLabel.Text = motorLabel.Text = buzzerLabel.Text = "待上报";
+            airQualityLabel.ForeColor = servoLabel.ForeColor = motorLabel.ForeColor = buzzerLabel.ForeColor = textSecondaryColor;
+            ShowSensorWarning(tempLabel, tempWarningLabel, "");
+            ShowSensorWarning(humLabel, humWarningLabel, "");
+            ShowSensorWarning(waterLabel, soilWarningLabel, "");
+            UpdateAlarmStatus(null, null);
             TrySetIcon(waterIconPictureBox, "ICON\\水位.png");
             TrySetIcon(airQualityIconPictureBox, "ICON\\空气质量优状态.png");
             TrySetIcon(windowIconPictureBox, "ICON\\窗户-关状态.png");
             TrySetIcon(fanIconPictureBox, "ICON\\风扇-关状态.png");
             TrySetIcon(buzzerIconPictureBox, "ICON\\蜂鸣器-关状态.png");
 
+            RefreshReportStatus();
             chartPanel.Invalidate();
             LogMessage("已清空历史数据");
         }
 
         private void ExportButton_Click(object sender, EventArgs e)
         {
-            if (_tempHistory.Count == 0)
+            if (_history.Count == 0)
             {
                 MessageBox.Show("没有数据可导出！", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -1339,29 +1322,7 @@ namespace DHT11
                     try
                     {
                         using (StreamWriter sw = new StreamWriter(sfd.FileName, false, Encoding.UTF8))
-                        {
-                            // 写入CSV标题行
-                            sw.WriteLine("序号,温度(°C),湿度(%),土壤湿度(%),光照(%),空气质量,窗户状态,风扇状态,报警类型,时间戳");
-
-                            // 写入数据行
-                            for (int i = 0; i < _tempHistory.Count; i++)
-                            {
-                                string timestamp = i < _timestampHistory.Count ? _timestampHistory[i] : "";
-                                string alarmType = i < _alarmTypeHistory.Count ? _alarmTypeHistory[i] : "正常";
-                                string airQuality = i < _airQualityHistory.Count ? _airQualityHistory[i] : "";
-                                string servoStatus = i < _servoStatusHistory.Count ? _servoStatusHistory[i] : "";
-                                string motorStatus = i < _motorStatusHistory.Count ? _motorStatusHistory[i] : "";
-                                double waterLevel = i < _waterHistory.Count ? _waterHistory[i] : 0;
-                                double lightLevel = i < _lightHistory.Count ? _lightHistory[i] : 0;
-
-                                // 修复: 原来直接用 {x:F1} 插值, 受区域设置影响(德语区会写成 25,5, 把 CSV 列拆坏)。
-                                //       导出格式统一钉死为 InvariantCulture。
-                                sw.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                                    "{0},{1:F1},{2:F1},{3:F0},{4:F0},{5},{6},{7},{8},{9}",
-                                    i + 1, _tempHistory[i], _humHistory[i], waterLevel, lightLevel,
-                                    airQuality, servoStatus, motorStatus, alarmType, timestamp));
-                            }
-                        }
+                            WriteCsv(sw);
                         LogMessage($"数据已导出到: {sfd.FileName}");
                         MessageBox.Show("数据导出成功！", "成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
@@ -1374,16 +1335,30 @@ namespace DHT11
             }
         }
 
+        private void WriteCsv(TextWriter writer)
+        {
+            writer.WriteLine("序号,温度(°C),湿度(%),土壤湿度(%),光照(%),空气质量,窗户状态,风扇状态,报警类型,时间戳");
+            for (int i = 0; i < _history.Count; i++)
+            {
+                FrameData frame = _history[i];
+                writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "{0},{1:F1},{2:F1},{3},{4},{5},{6},{7},{8},{9:yyyy-MM-dd HH:mm:ss.fff}",
+                    i + 1, frame.Temp, frame.Hum, frame.Soil, frame.Light,
+                    frame.Air, frame.Servo, frame.Motor, frame.Alarm, frame.ReceivedAt));
+            }
+        }
+
         // 关键修复：改进的串口数据接收处理
         private void SerialPort_DataReceived(object sender, SerialDataReceivedEventArgs e)
         {
             try
             {
+                int session = Volatile.Read(ref _serialSession);
                 // 读取所有可用数据到缓冲区
                 int bytesToRead = _serialPort.BytesToRead;
                 byte[] buffer = new byte[bytesToRead];
-                _serialPort.Read(buffer, 0, bytesToRead);
-                string data = Encoding.UTF8.GetString(buffer);
+                int count = _serialPort.Read(buffer, 0, bytesToRead);
+                string data = Encoding.UTF8.GetString(buffer, 0, count);
 
                 _receivedBuffer.Append(data);
 
@@ -1397,7 +1372,12 @@ namespace DHT11
                     string line = lines[i].Trim();
                     if (!string.IsNullOrEmpty(line))
                     {
-                        ProcessReceivedLine(line);
+                        var receivedAt = DateTime.UtcNow;
+                        BeginInvoke((MethodInvoker)(() =>
+                        {
+                            if (_serialPort.IsOpen && session == _serialSession)
+                                ProcessReceivedLine(line, receivedAt);
+                        }));
                     }
                 }
 
@@ -1413,282 +1393,157 @@ namespace DHT11
             }
             catch (Exception ex)
             {
-                LogMessage($"数据接收错误: {ex.Message}");
-            }
-        }
-
-        private void ProcessReceivedLine(string line)
-        {
-            try
-            {
-                // 记录原始数据
-                SafeInvoke(() => LogMessage($"接收: {line}"));
-
-                // 解析数据
-                var parsed = ParseData(line);
-                if (!parsed.HasValue)
+                if (IsHandleCreated && !IsDisposed)
                 {
-                    SafeInvoke(() => LogMessage($"解析失败: 数据格式不正确", Color.Red));
-                    return;
+                    try { BeginInvoke((MethodInvoker)(() => LogMessage($"数据接收错误: {ex.Message}"))); }
+                    catch (InvalidOperationException) { }
                 }
-
-                var p = parsed.Value;
-                string timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-
-                SafeInvoke(delegate
-                {
-                    // 温湿度可能缺失(DHT11 读失败), 此时其余字段照常刷新, 不再整帧丢弃
-                    if (p.HasTempHum)
-                    {
-                        tempLabel.Text = p.Temp.ToString("F1", CultureInfo.InvariantCulture);
-                        humLabel.Text = p.Hum.ToString("F1", CultureInfo.InvariantCulture);
-                    }
-
-                    waterLabel.Text = _waterLevel.ToString(CultureInfo.InvariantCulture);
-                    lightLabel.Text = _lightLevel.ToString(CultureInfo.InvariantCulture);
-                    airQualityLabel.Text = _airQuality;
-                    servoLabel.Text = _servoStatus == "ON" ? "开启" : "关闭";
-                    motorLabel.Text = _motorStatus == "ON" ? "开启" : "关闭";
-
-                    // 更新空气质量图标和颜色
-                    if (_airQuality == "bad")
-                    {
-                        airQualityIconPictureBox.Image = LoadIconSafely("ICON\\空气质量劣状态.png");
-                        airQualityLabel.ForeColor = dangerColor;
-                    }
-                    else
-                    {
-                        airQualityIconPictureBox.Image = LoadIconSafely("ICON\\空气质量优状态.png");
-                        airQualityLabel.ForeColor = successColor;
-                    }
-
-                    // 更新土壤湿度图标(统一阈值: >40%过湿报警)
-                    if (_waterLevel > _soilMax)
-                    {
-                        waterIconPictureBox.Image = LoadIconSafely("ICON\\水位_报警状态.png");
-                    }
-                    else
-                    {
-                        waterIconPictureBox.Image = LoadIconSafely("ICON\\水位.png");
-                    }
-
-                    // 更新窗户图标
-                    if (_servoStatus == "ON")
-                    {
-                        windowIconPictureBox.Image = LoadIconSafely("ICON\\窗户-开状态.png");
-                    }
-                    else
-                    {
-                        windowIconPictureBox.Image = LoadIconSafely("ICON\\窗户-关状态.png");
-                    }
-
-                    // 更新风扇图标
-                    if (_motorStatus == "ON")
-                    {
-                        fanIconPictureBox.Image = LoadIconSafely("ICON\\风扇-开状态.png");
-                    }
-                    else
-                    {
-                        fanIconPictureBox.Image = LoadIconSafely("ICON\\风扇-关状态.png");
-                    }
-
-                    // 更新蜂鸣器图标（根据报警状态）
-                    bool hasAlarm = (p.HasTempHum && p.Temp > _tempMax) ||
-                                   (p.HasTempHum && p.Hum > _humMax) ||
-                                   (_waterLevel > _soilMax) ||
-                                   (_airQuality == "bad");
-                    if (hasAlarm)
-                    {
-                        buzzerIconPictureBox.Image = LoadIconSafely("ICON\\蜂鸣器-开状态.png");
-                    }
-                    else
-                    {
-                        buzzerIconPictureBox.Image = LoadIconSafely("ICON\\蜂鸣器-关状态.png");
-                    }
-
-                    if (!p.HasTempHum)
-                    {
-                        LogMessage($"DHT11 无温湿度数据, 已跳过温度/湿度/图表更新(土壤={_waterLevel}%, 光照={_lightLevel}%)", warningColor);
-                        // P2-1修复: DHT11失败时其余字段(土壤/光照/执行器/空气)仍有效,
-                        // 照常发布MQTT保证小程序端数据连续; 温湿度置null由小程序显示"--",
-                        // 报警仍按土壤/空气字段判定(GetAlarmType内部对null温湿度按0处理)。
-                        PublishDataToMqtt(null, null);
-                        return;
-                    }
-
-                    // 获取报警类型
-                    string alarmType = GetAlarmType(p.Temp, p.Hum);
-
-                    // 添加到图表，包含时间戳和报警类型
-                    AddToChart(p.Temp, p.Hum, _waterLevel, timestamp, alarmType);
-                    chartPanel.Invalidate();
-                    LogMessage($"解析成功: 温度={p.Temp:F1}°C, 湿度={p.Hum:F1}%, 土壤湿度={_waterLevel}%, 光照={_lightLevel}%", Color.Green);
-
-                    // 检查报警状态
-                    UpdateAlarmStatus(p.Temp, p.Hum);
-
-                    // 发布数据到MQTT
-                    PublishDataToMqtt(p.Temp, p.Hum);
-                });
-            }
-            catch (Exception ex)
-            {
-                // 修复: 原 catch 里再次 this.Invoke, 关窗瞬间会二次抛 ObjectDisposedException 并逃逸到线程池导致进程终止。
-                //       改成 SafeInvoke(内部吞掉 ObjectDisposedException/InvalidOperationException) + 兜底 catch。
-                SafeInvoke(() => LogMessage($"处理数据异常: {ex.Message}", Color.Red));
             }
         }
 
-        /// <summary>
-        /// 一帧解析结果。温湿度可能缺失(固件 DHT11 读取失败时只打印 DHT11 Read Failed!，
-        /// 但 Soil/Light/Servo/Motor/Air 仍会正常输出)，此时 HasTempHum=false，其余字段照常可用。
-        /// </summary>
+        private void ProcessReceivedLine(string line, DateTime receivedAt)
+        {
+            LogMessage($"接收: {line}");
+            var parsed = ParseData(line);
+            if (!parsed.HasValue)
+            {
+                LogMessage("解析失败: 数据格式不正确", Color.Red);
+                return;
+            }
+
+            FrameData frame = parsed.Value;
+            frame.ReceivedAt = receivedAt.ToLocalTime();
+            frame.Alarm = GetAlarmType(frame);
+
+            _lastReportAt = receivedAt;
+            _awaitingFrame = false;
+            _modeStatus = frame.Mode;
+            if (_pendingMode != null && frame.Mode == _pendingMode && receivedAt >= _modeRequestedAt
+                && receivedAt - _modeRequestedAt < ReportTimeout)
+            {
+                _pendingMode = null;
+                _modeFeedback = null;
+                LogMessage("设备已回报控制模式");
+            }
+
+            tempLabel.Text = frame.Temp?.ToString("F1", CultureInfo.InvariantCulture) ?? "--.-";
+            humLabel.Text = frame.Hum?.ToString("F1", CultureInfo.InvariantCulture) ?? "--.-";
+            waterLabel.Text = frame.Soil?.ToString(CultureInfo.InvariantCulture) ?? "--";
+            lightLabel.Text = frame.Light?.ToString(CultureInfo.InvariantCulture) ?? "--";
+            airQualityLabel.Text = frame.Air == "bad" ? "污染" : frame.Air == "nice" ? "良好" : "待上报";
+            servoLabel.Text = DeviceStateText(frame.Servo);
+            motorLabel.Text = DeviceStateText(frame.Motor);
+            servoLabel.ForeColor = frame.Servo == null ? textSecondaryColor : frame.Servo == "ON" ? successColor : darkColor;
+            motorLabel.ForeColor = frame.Motor == null ? textSecondaryColor : frame.Motor == "ON" ? successColor : darkColor;
+
+            bool polluted = frame.Air == "bad";
+            airQualityLabel.ForeColor = polluted ? dangerColor : frame.Air == null ? textSecondaryColor : successColor;
+            TrySetIcon(airQualityIconPictureBox, polluted ? "ICON\\空气质量劣状态.png" : "ICON\\空气质量优状态.png");
+            TrySetIcon(waterIconPictureBox, frame.Soil > _soilMax ? "ICON\\水位_报警状态.png" : "ICON\\水位.png");
+            TrySetIcon(windowIconPictureBox, frame.Servo == "ON" ? "ICON\\窗户-开状态.png" : "ICON\\窗户-关状态.png");
+            TrySetIcon(fanIconPictureBox, frame.Motor == "ON" ? "ICON\\风扇-开状态.png" : "ICON\\风扇-关状态.png");
+
+            bool hasAlarm = frame.Alarm != "正常";
+            bool hasAlarmInputs = frame.Temp.HasValue && frame.Hum.HasValue && frame.Soil.HasValue && frame.Air != null;
+            buzzerLabel.Text = hasAlarm ? "报警" : hasAlarmInputs ? "静音" : "待上报";
+            buzzerLabel.ForeColor = hasAlarm ? dangerColor : hasAlarmInputs ? darkColor : textSecondaryColor;
+            ShowSensorWarning(tempLabel, tempWarningLabel, frame.Temp > _tempMax ? "偏高" : "");
+            ShowSensorWarning(humLabel, humWarningLabel, frame.Hum > _humMax ? "偏高" : "");
+            ShowSensorWarning(waterLabel, soilWarningLabel, frame.Soil > _soilMax ? "过湿" : "");
+            TrySetIcon(buzzerIconPictureBox, hasAlarm ? "ICON\\蜂鸣器-开状态.png" : "ICON\\蜂鸣器-关状态.png");
+            UpdateAlarmStatus(frame.Temp, frame.Hum);
+
+            _history.Add(frame);
+            if (_history.Count > MaxHistoryPoints) _history.RemoveAt(0);
+            chartPanel.Invalidate();
+            RefreshReportStatus();
+            LogMessage($"解析成功: 温度={tempLabel.Text}°C, 湿度={humLabel.Text}%, 土壤湿度={waterLabel.Text}%, 光照={lightLabel.Text}%, 报警={frame.Alarm}");
+            PublishDataToMqtt(frame);
+        }
+
+        private static string DeviceStateText(string state)
+        {
+            return state == "ON" ? "开启" : state == "OFF" ? "关闭" : "待上报";
+        }
+
         private struct FrameData
         {
-            public bool HasTempHum;
-            public double Temp;
-            public double Hum;
+            public double? Temp;
+            public double? Hum;
+            public int? Soil;
+            public int? Light;
+            public string Servo;
+            public string Motor;
+            public string Air;
+            public string Mode;
+            public bool Warning;
+            public string Alarm;
+            public DateTime ReceivedAt;
         }
 
-        private FrameData? ParseData(string raw)
+        private static FrameData? ParseData(string line)
         {
-            try
+            var frame = new FrameData
             {
-                string s = raw.Trim();
-                if (string.IsNullOrEmpty(s)) return null;
-
-                // 固定使用STM32格式解析: Temp:XXC   Humi:XX%RH
-                // 修复: 原正则 Temp:(\d+)C 吃不到负号, 固件 printf("Temp:%dC") 在零下会输出 Temp:-5C,
-                //       导致整帧被判"格式不正确"(连 Humi 一起白解析)。改为允许可选的负号与小数。
-                var tempMatch = Regex.Match(s, @"Temp:(-?\d+(?:\.\d+)?)C");
-                var humMatch = Regex.Match(s, @"Humi:(\d+(?:\.\d+)?)%RH");
-
-                double temp = 0, hum = 0;
-                bool hasTempHum = false;
-
-                if (tempMatch.Success && humMatch.Success
-                    && double.TryParse(tempMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out temp)
-                    && double.TryParse(humMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out hum))
-                {
-                    // 合理性检查放在写状态之前
-                    // 修复: 原实现先 ParseSTM32ExtendedData 写全局字段、后做范围检查,
-                    //       非法帧虽然返回 null, 但 _waterLevel/_servoStatus 等已经被污染了。
-                    if (temp >= -50 && temp <= 100 && hum >= 0 && hum <= 100)
-                    {
-                        hasTempHum = true;
-                    }
-                }
-
-                // 扩展数据(土壤/光照/舵机/电机/空气)在这帧里是否存在, 与温湿度是否有效相互独立
-                bool hasExtended = ParseSTM32ExtendedData(s);
-
-                // 温湿度无效且没有任何扩展字段 → 这行根本不是数据帧(比如启动横幅)
-                if (!hasTempHum && !hasExtended) return null;
-
-                var frame = new FrameData { HasTempHum = hasTempHum, Temp = temp, Hum = hum };
-                return frame;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"ParseData异常: {ex.Message}");
+                Temp = ReadMeasurement(line, @"(?:^|\s)Temp:(-?\d+(?:\.\d+)?)C(?=\s|$)", -50),
+                Hum = ReadMeasurement(line, @"(?:^|\s)Humi:(\d+(?:\.\d+)?)%RH(?=\s|$)", 0),
+                Soil = (int?)ReadMeasurement(line, @"(?:^|\s)Soil:(\d+)%(?:\(raw=\d+\))?(?=\s|$)", 0),
+                Light = (int?)ReadMeasurement(line, @"(?:^|\s)Light:(\d+)%(?=\s|$)", 0),
+                Servo = ReadState(line, @"(?:^|\s)Servo:(ON|OFF)(?=\s|$)"),
+                Motor = ReadState(line, @"(?:^|\s)Motor:(ON|OFF)(?=\s|$)"),
+                Air = ReadState(line, @"(?:^|\s)Air:(nice|bad)(?=\s|$)"),
+                Mode = ReadState(line, @"(?:^|\s)Mode:(AUTO|MAN)(?=\s|$)"),
+                Warning = Regex.IsMatch(line, @"(?:^|\s)Warning$")
+            };
+            if (frame.Temp == null && frame.Hum == null && frame.Soil == null && frame.Light == null
+                && frame.Servo == null && frame.Motor == null && frame.Air == null && frame.Mode == null
+                && !line.StartsWith("DHT11 Read Failed!", StringComparison.Ordinal))
                 return null;
-            }
+            return frame;
         }
 
-        // 解析STM32扩展数据
-        /// <summary>
-        /// 解析固件帧里的扩展字段。返回 true 表示这行里至少出现了一个扩展字段。
-        /// 修复: 原实现返回 void 且用 int.Parse, 一旦字段异常就整帧丢弃; 现改为 TryParse, 单个字段坏掉不影响其它字段。
-        /// </summary>
-        private bool ParseSTM32ExtendedData(string data)
+        private static string ReadState(string line, string pattern)
         {
-            bool parsedAny = false;
-            try
-            {
-                // 解析土壤湿度: Soil:XX%(STM32固件输出格式, raw值用于校准)
-                var waterMatch = Regex.Match(data, @"Soil:(\d+)%");
-                if (waterMatch.Success)
-                {
-                    if (int.TryParse(waterMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int water))
-                    {
-                        _waterLevel = water;
-                    }
-                    parsedAny = true;
-                }
-
-                // 解析光照强度: Light:XX%(固件 Light_GetPercent 输出)
-                var lightMatch = Regex.Match(data, @"Light:(\d+)%");
-                if (lightMatch.Success)
-                {
-                    if (int.TryParse(lightMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int light))
-                    {
-                        _lightLevel = light;
-                    }
-                    parsedAny = true;
-                }
-
-                // 解析舵机状态: Servo:ON/OFF
-                var servoMatch = Regex.Match(data, @"Servo:(ON|OFF)");
-                if (servoMatch.Success)
-                {
-                    _servoStatus = servoMatch.Groups[1].Value;
-                    parsedAny = true;
-                }
-
-                // 解析电机状态: Motor:ON/OFF
-                var motorMatch = Regex.Match(data, @"Motor:(ON|OFF)");
-                if (motorMatch.Success)
-                {
-                    _motorStatus = motorMatch.Groups[1].Value;
-                    parsedAny = true;
-                }
-
-                // 解析空气质量: Air:nice/bad
-                var airMatch = Regex.Match(data, @"Air:(nice|bad)");
-                if (airMatch.Success)
-                {
-                    _airQuality = airMatch.Groups[1].Value;
-                    parsedAny = true;
-                }
-
-                // 解析控制模式: Mode:AUTO/MAN(固件V1.3起输出, 供小程序回显当前模式)
-                var modeMatch = Regex.Match(data, @"Mode:(AUTO|MAN)");
-                if (modeMatch.Success)
-                {
-                    _modeStatus = modeMatch.Groups[1].Value;
-                    parsedAny = true;
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"ParseSTM32ExtendedData异常: {ex.Message}");
-            }
-            return parsedAny;
+            Match match = Regex.Match(line, pattern);
+            return match.Success ? match.Groups[1].Value : null;
         }
 
-        private void AddToChart(double temp, double hum, double water, string timestamp, string alarmType)
+        private static double? ReadMeasurement(string line, string pattern, double minimum)
         {
-            _tempHistory.Add(temp);
-            _humHistory.Add(hum);
-            _waterHistory.Add(water);
-            _lightHistory.Add(_lightLevel);
-            _timestampHistory.Add(timestamp);
-            _alarmTypeHistory.Add(alarmType);
-            _airQualityHistory.Add(_airQuality);
-            _servoStatusHistory.Add(_servoStatus);
-            _motorStatusHistory.Add(_motorStatus);
-            if (_tempHistory.Count > MaxHistoryPoints)
+            string value = ReadState(line, pattern);
+            if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+                && number >= minimum && number <= 100)
+                return number;
+            return null;
+        }
+
+        private void RefreshReportStatus()
+        {
+            DateTime now = DateTime.UtcNow;
+            bool connected = _serialPort.IsOpen;
+            bool current = connected && !_awaitingFrame && _lastReportAt.HasValue
+                && now - _lastReportAt.Value < ReportTimeout;
+            if (_pendingMode != null && now - _modeRequestedAt >= ReportTimeout)
             {
-                _tempHistory.RemoveAt(0);
-                _humHistory.RemoveAt(0);
-                _waterHistory.RemoveAt(0);
-                _lightHistory.RemoveAt(0);
-                _timestampHistory.RemoveAt(0);
-                _alarmTypeHistory.RemoveAt(0);
-                _airQualityHistory.RemoveAt(0);
-                _servoStatusHistory.RemoveAt(0);
-                _motorStatusHistory.RemoveAt(0);
+                _pendingMode = null;
+                _modeFeedback = "未收到设备确认";
+                LogMessage(_modeFeedback);
             }
+
+            reportStatusLabel.Text = !_lastReportAt.HasValue ? "等待设备上报"
+                : $"{(current ? "最近接收" : "上次数据")} {_lastReportAt.Value.ToLocalTime():HH:mm:ss}";
+            reportStatusLabel.ForeColor = current ? successColor : _lastReportAt.HasValue ? warningColor : textSecondaryColor;
+            modeStatusLabel.Text = !current ? "● 待上报"
+                : _modeStatus == "MAN" ? "● 手动模式" : _modeStatus == "AUTO" ? "● 自动模式" : "● 模式未知";
+            modeStatusLabel.ForeColor = !current || _modeStatus == null ? textSecondaryColor
+                : _modeStatus == "MAN" ? warningColor : successColor;
+            modeFeedbackLabel.Text = _modeFeedback ?? "";
+            modeStatusLabel.Top = _modeFeedback == null ? 26 : 14;
+            int selection = !current ? -1 : _modeStatus == "MAN" ? 1 : _modeStatus == "AUTO" ? 0 : -1;
+            modeSegment.SelectedIndex = selection;
+            modeSegment.Enabled = connected && _pendingMode == null;
+            bool manual = selection == 1 && _pendingMode == null;
+            servoOnButton.Enabled = servoOffButton.Enabled = motorOnButton.Enabled = motorOffButton.Enabled = manual;
         }
 
         /// <summary>
@@ -1762,7 +1617,7 @@ namespace DHT11
 
             var rect = chartPanel.ClientRectangle;
             int leftMargin = 60;
-            int rightMargin = 60;
+            int rightMargin = 150;
             int topMargin = 30;
             int bottomMargin = 50;
 
@@ -1792,30 +1647,27 @@ namespace DHT11
             // 绘制X轴刻度
             DrawXAxis(g, left, right, bottom);
 
-            // 绘制数据曲线
-            if (_tempHistory.Count > 1)
-                DrawTemperatureSeries(g, _tempHistory, left, top, right, bottom);
-            if (_humHistory.Count > 1)
-                DrawHumiditySeries(g, _humHistory, left, top, right, bottom);
-            if (_waterHistory.Count > 1)
-                DrawWaterSeries(g, _waterHistory, left, top, right, bottom);
-            if (_lightHistory.Count > 1)
-                DrawLightSeries(g, _lightHistory, left, top, right, bottom);
+            DrawSeries(g, f => f.Temp, dangerColor, 40, left, top, right, bottom);
+            DrawSeries(g, f => f.Hum, primaryColor, 100, left, top, right, bottom);
+            DrawSeries(g, f => f.Soil, Color.FromArgb(255, 193, 7), 100, left, top, right, bottom);
+            DrawSeries(g, f => f.Light, Color.FromArgb(255, 152, 0), 100, left, top, right, bottom);
 
-            // 绘制图例
-            DrawLegend(g, right - 150, top);
+            DrawLegend(g, right + 44, top);
 
-            // 绘制标题(右上角图例上方, 避免与左侧 Y 轴单位标签重叠)
+            // 点数显示在图例上方。
             using (var titleFont = new Font("微软雅黑", 9F, FontStyle.Bold))
             using (var titleBrush = new SolidBrush(textSecondaryColor))
             {
-                string title = $"数据点数: {_tempHistory.Count}/{MaxHistoryPoints}";
-                g.DrawString(title, titleFont, titleBrush, right - 150, top - 27);
+                string title = $"数据点数: {_history.Count}/{MaxHistoryPoints}";
+                g.DrawString(title, titleFont, titleBrush, right + 38, top - 27);
             }
         }
 
         // 水平网格分段数。温度轴与湿度轴都用这个值, 保证三者的刻度线重合。
-        private const int ChartHSteps = 10;
+        private static int ChartHorizontalSteps(int height)
+        {
+            return height >= 150 ? 10 : height >= 75 ? 5 : 2;
+        }
         // 垂直网格分段数
         private const int ChartVSteps = 10;
 
@@ -1828,7 +1680,7 @@ namespace DHT11
                 // 水平网格线
                 // 修复: 原来 hSteps=8, 而 DrawHumidityYAxis 用 steps=10 → 右侧 0/10/…/100 的刻度全落在网格线之间。
                 //       统一为 ChartHSteps=10: 温度 0/4/…/40、湿度 0/10/…/100 都正好落在网格线上。
-                int hSteps = ChartHSteps;
+                int hSteps = ChartHorizontalSteps(bottom - top);
                 for (int i = 0; i <= hSteps; i++)
                 {
                     int y = top + (bottom - top) * i / hSteps;
@@ -1851,7 +1703,7 @@ namespace DHT11
             using (var brush = new SolidBrush(dangerColor))
             using (var tickPen = new Pen(darkColor, 1))   // 修复: 原来在循环里 9 次 new Pen 且从不释放
             {
-                int steps = ChartHSteps;
+                int steps = ChartHorizontalSteps(bottom - top);
                 for (int i = 0; i <= steps; i++)
                 {
                     int y = bottom - (bottom - top) * i / steps;
@@ -1882,7 +1734,7 @@ namespace DHT11
             using (var brush = new SolidBrush(primaryColor))
             using (var tickPen = new Pen(darkColor, 1))   // 修复: 原来在循环里 11 次 new Pen 且从不释放
             {
-                int steps = ChartHSteps;
+                int steps = ChartHorizontalSteps(bottom - top);
                 for (int i = 0; i <= steps; i++)
                 {
                     int y = bottom - (bottom - top) * i / steps;
@@ -1900,7 +1752,7 @@ namespace DHT11
                 using (var labelFont = new Font("微软雅黑", 10F, FontStyle.Bold))
                 {
                     string axisLabel = "湿度(%)";
-                    g.DrawString(axisLabel, labelFont, brush, x + 10, top - 25);
+                    g.DrawString(axisLabel, labelFont, brush, x - 62, top - 25);
                 }
             }
         }
@@ -1917,176 +1769,38 @@ namespace DHT11
             }
         }
 
-        private void DrawTemperatureSeries(Graphics g, List<double> data, int left, int top, int right, int bottom)
+        private void DrawSeries(Graphics g, Func<FrameData, double?> select, Color color, double maximum,
+                                int left, int top, int right, int bottom)
         {
-            int count = data.Count;
-            if (count < 1) return;
+            if (_history.Count == 0) return;
+            float xStep = (float)(right - left) / Math.Max(1, _history.Count - 1);
 
-            float width = right - left;
-            float height = bottom - top;
-            float xStep = count > 1 ? width / (count - 1) : 0;
-
-            using (var pen = new Pen(dangerColor, 3))
-            using (var shadowPen = new Pen(Color.FromArgb(50, dangerColor), 5))
-            using (var pointBrush = new SolidBrush(dangerColor))   // 修复: 原来循环内每点 new SolidBrush 从不释放
+            using (var pen = new Pen(color, 3))
+            using (var shadowPen = new Pen(Color.FromArgb(50, color), 5))
+            using (var pointBrush = new SolidBrush(color))
             {
                 pen.LineJoin = LineJoin.Round;
-
-                PointF? prev = null;
-                for (int i = 0; i < count; i++)
+                PointF? previous = null;
+                for (int i = 0; i < _history.Count; i++)
                 {
-                    float x = left + i * xStep;
-                    double v = data[i];
-
-                    // 映射到 0-40 度范围
-                    float ratio = (float)(v / 40.0);
-                    if (ratio < 0) ratio = 0;
-                    if (ratio > 1) ratio = 1;
-
-                    float y = bottom - ratio * height;
-                    var cur = new PointF(x, y);
-
-                    if (prev.HasValue)
+                    double? value = select(_history[i]);
+                    if (!value.HasValue)
                     {
-                        g.DrawLine(shadowPen, prev.Value, cur);  // 阴影
-                        g.DrawLine(pen, prev.Value, cur);         // 主线
+                        previous = null;
+                        continue;
                     }
 
-                    // 绘制数据点
-                    g.FillEllipse(pointBrush, x - 3, y - 3, 6, 6);
-
-                    prev = cur;
-                }
-            }
-        }
-
-        private void DrawHumiditySeries(Graphics g, List<double> data, int left, int top, int right, int bottom)
-        {
-            int count = data.Count;
-            if (count < 1) return;
-
-            float width = right - left;
-            float height = bottom - top;
-            float xStep = count > 1 ? width / (count - 1) : 0;
-
-            using (var pen = new Pen(primaryColor, 3))
-            using (var shadowPen = new Pen(Color.FromArgb(50, primaryColor), 5))
-            using (var pointBrush = new SolidBrush(primaryColor))   // 修复: 原来循环内每点 new SolidBrush 从不释放
-            {
-                pen.LineJoin = LineJoin.Round;
-
-                PointF? prev = null;
-                for (int i = 0; i < count; i++)
-                {
                     float x = left + i * xStep;
-                    double v = data[i];
-
-                    // 映射到 0-100% 范围
-                    float ratio = (float)(v / 100.0);
-                    if (ratio < 0) ratio = 0;
-                    if (ratio > 1) ratio = 1;
-
-                    float y = bottom - ratio * height;
-                    var cur = new PointF(x, y);
-
-                    if (prev.HasValue)
+                    double ratio = Math.Max(0, Math.Min(1, value.Value / maximum));
+                    float y = bottom - (float)(ratio * (bottom - top));
+                    var current = new PointF(x, y);
+                    if (previous.HasValue)
                     {
-                        g.DrawLine(shadowPen, prev.Value, cur);  // 阴影
-                        g.DrawLine(pen, prev.Value, cur);         // 主线
+                        g.DrawLine(shadowPen, previous.Value, current);
+                        g.DrawLine(pen, previous.Value, current);
                     }
-
-                    // 绘制数据点
                     g.FillEllipse(pointBrush, x - 3, y - 3, 6, 6);
-
-                    prev = cur;
-                }
-            }
-        }
-
-        private void DrawWaterSeries(Graphics g, List<double> data, int left, int top, int right, int bottom)
-        {
-            int count = data.Count;
-            if (count < 1) return;
-
-            float width = right - left;
-            float height = bottom - top;
-            float xStep = count > 1 ? width / (count - 1) : 0;
-
-            Color waterColor = Color.FromArgb(255, 193, 7);  // 黄色
-            using (var pen = new Pen(waterColor, 3))
-            using (var shadowPen = new Pen(Color.FromArgb(50, waterColor), 5))
-            using (var pointBrush = new SolidBrush(waterColor))   // 修复: 原来循环内每点 new SolidBrush 从不释放
-            {
-                pen.LineJoin = LineJoin.Round;
-
-                PointF? prev = null;
-                for (int i = 0; i < count; i++)
-                {
-                    float x = left + i * xStep;
-                    double v = data[i];
-
-                    // 映射到 0-100% 范围（与湿度共用Y轴）
-                    float ratio = (float)(v / 100.0);
-                    if (ratio < 0) ratio = 0;
-                    if (ratio > 1) ratio = 1;
-
-                    float y = bottom - ratio * height;
-                    var cur = new PointF(x, y);
-
-                    if (prev.HasValue)
-                    {
-                        g.DrawLine(shadowPen, prev.Value, cur);  // 阴影
-                        g.DrawLine(pen, prev.Value, cur);         // 主线
-                    }
-
-                    // 绘制数据点
-                    g.FillEllipse(pointBrush, x - 3, y - 3, 6, 6);
-
-                    prev = cur;
-                }
-            }
-        }
-
-        private void DrawLightSeries(Graphics g, List<double> data, int left, int top, int right, int bottom)
-        {
-            int count = data.Count;
-            if (count < 1) return;
-
-            float width = right - left;
-            float height = bottom - top;
-            float xStep = count > 1 ? width / (count - 1) : 0;
-
-            Color lightColor = Color.FromArgb(255, 152, 0);  // 橙色(与土壤湿度黄色区分)
-            using (var pen = new Pen(lightColor, 3))
-            using (var shadowPen = new Pen(Color.FromArgb(50, lightColor), 5))
-            using (var pointBrush = new SolidBrush(lightColor))   // 修复: 原来循环内每点 new SolidBrush 从不释放
-            {
-                pen.LineJoin = LineJoin.Round;
-
-                PointF? prev = null;
-                for (int i = 0; i < count; i++)
-                {
-                    float x = left + i * xStep;
-                    double v = data[i];
-
-                    // 映射到 0-100% 范围（与湿度共用Y轴）
-                    float ratio = (float)(v / 100.0);
-                    if (ratio < 0) ratio = 0;
-                    if (ratio > 1) ratio = 1;
-
-                    float y = bottom - ratio * height;
-                    var cur = new PointF(x, y);
-
-                    if (prev.HasValue)
-                    {
-                        g.DrawLine(shadowPen, prev.Value, cur);  // 阴影
-                        g.DrawLine(pen, prev.Value, cur);         // 主线
-                    }
-
-                    // 绘制数据点
-                    g.FillEllipse(pointBrush, x - 3, y - 3, 6, 6);
-
-                    prev = cur;
+                    previous = current;
                 }
             }
         }
@@ -2132,6 +1846,7 @@ namespace DHT11
 
         private void Form1_FormClosing(object sender, FormClosingEventArgs e)
         {
+            _reportTimer.Dispose();
             try
             {
                 // 断开串口
@@ -2384,50 +2099,25 @@ namespace DHT11
         }
 
         // 发布温湿度数据到MQTT(温湿度可空: DHT11失败帧仍发布其余字段)
-        private async void PublishDataToMqtt(double? temperature, double? humidity)
+        private async void PublishDataToMqtt(FrameData frame)
         {
             try
             {
-                if (_mqttClient == null || !_mqttClient.IsConnected)
-                {
-                    return; // 如果未连接，不发送
-                }
+                if (_mqttClient == null || !_mqttClient.IsConnected || !_mqttAutoPublish) return;
 
-                if (!_mqttAutoPublish)
-                {
-                    return; // 如果未开启自动发布，不发送
-                }
-
-                // 获取报警状态(统一阈值方案, 与固件/小程序一致)
-                // 温湿度缺失时按0处理, 不影响土壤/空气报警判定
-                double temp = temperature ?? 0;
-                double hum = humidity ?? 0;
-                string alarmType = GetAlarmType(temp, hum);
-                bool hasAlarm = (alarmType != "正常");
-
-                // 温湿度缺失时JSON输出null(小程序端显示"--")
-                string tempJson = temperature.HasValue ? temperature.Value.ToString("F1", CultureInfo.InvariantCulture) : "null";
-                string humJson = humidity.HasValue ? humidity.Value.ToString("F1", CultureInfo.InvariantCulture) : "null";
-
-                // 控制模式字段: 固件 Mode:AUTO/MAN 转为小程序 mode:"auto"/"manual"
-                string modeValue = (_modeStatus == "MAN") ? "manual" : "auto";
-
-                // 构建JSON格式的数据(soilMoisture=土壤湿度%, 与小程序字段对应)
-                // 修复: 原来直接用 {temperature} 插值, 受当前区域设置影响 —— 德语/法语等小数点是逗号,
-                //       会拼出 "temperature": 25,5 这种非法 JSON, 小程序端 JSON.parse 直接失败。
-                //       统一用 InvariantCulture 格式化, 保证小数点永远是 '.'。
+                string mode = frame.Mode == "MAN" ? "manual" : frame.Mode == "AUTO" ? "auto" : null;
                 string jsonData = $@"{{
-    ""timestamp"": ""{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)}"",
-    ""temperature"": {tempJson},
-    ""humidity"": {humJson},
-    ""soilMoisture"": {_waterLevel.ToString(CultureInfo.InvariantCulture)},
-    ""lightPercent"": {_lightLevel.ToString(CultureInfo.InvariantCulture)},
-    ""airQuality"": ""{_airQuality}"",
-    ""servoStatus"": ""{_servoStatus}"",
-    ""motorStatus"": ""{_motorStatus}"",
-    ""mode"": ""{modeValue}"",
-    ""alarmType"": ""{alarmType}"",
-    ""hasAlarm"": {hasAlarm.ToString().ToLowerInvariant()}
+    ""timestamp"": ""{frame.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)}"",
+    ""temperature"": {frame.Temp?.ToString("F1", CultureInfo.InvariantCulture) ?? "null"},
+    ""humidity"": {frame.Hum?.ToString("F1", CultureInfo.InvariantCulture) ?? "null"},
+    ""soilMoisture"": {frame.Soil?.ToString(CultureInfo.InvariantCulture) ?? "null"},
+    ""lightPercent"": {frame.Light?.ToString(CultureInfo.InvariantCulture) ?? "null"},
+    ""airQuality"": {JsonState(frame.Air)},
+    ""servoStatus"": {JsonState(frame.Servo)},
+    ""motorStatus"": {JsonState(frame.Motor)},
+    ""mode"": {JsonState(mode)},
+    ""alarmType"": ""{frame.Alarm}"",
+    ""hasAlarm"": {(frame.Alarm == "正常" ? "false" : "true")}
 }}";
 
                 var message = new MqttApplicationMessageBuilder()
@@ -2438,14 +2128,17 @@ namespace DHT11
                     .Build();
 
                 await _mqttClient.PublishAsync(message);
-                string tempLog = temperature.HasValue ? temperature.Value.ToString("F1", CultureInfo.InvariantCulture) : "--";
-                string humLog = humidity.HasValue ? humidity.Value.ToString("F1", CultureInfo.InvariantCulture) : "--";
-                LogMessage($"[MQTT发送] 温度:{tempLog}°C 湿度:{humLog}% 土壤湿度:{_waterLevel}% 光照:{_lightLevel}% 空气:{_airQuality} 模式:{_modeStatus} 报警:{alarmType}", Color.Blue);
+                LogMessage($"[MQTT发送] 温度:{frame.Temp}°C 湿度:{frame.Hum}% 土壤湿度:{frame.Soil}% 光照:{frame.Light}% 空气:{frame.Air} 模式:{mode} 报警:{frame.Alarm}", Color.Blue);
             }
             catch (Exception ex)
             {
                 LogMessage($"MQTT发布数据失败: {ex.Message}", Color.Red);
             }
+        }
+
+        private static string JsonState(string value)
+        {
+            return value == null ? "null" : "\"" + value + "\"";
         }
 
         // 更新MQTT连接状态标签
@@ -2531,7 +2224,9 @@ namespace DHT11
                     {
                         try
                         {
+                            var sentAt = DateTime.UtcNow;
                             _serialPort.WriteLine(payload);
+                            TrackModeRequest(payload, sentAt);
                             LogMessage($"[转发到串口] {payload}", Color.Blue);
                         }
                         catch (TimeoutException)
@@ -2564,7 +2259,9 @@ namespace DHT11
             {
                 if (_serialPort != null && _serialPort.IsOpen)
                 {
+                    var sentAt = DateTime.UtcNow;
                     _serialPort.WriteLine(command);
+                    TrackModeRequest(command, sentAt);
                     LogMessage($"发送命令: {command}", Color.Blue);
                 }
                 else
@@ -2579,28 +2276,18 @@ namespace DHT11
             }
         }
 
-        // 自动模式按钮
-        private void ModeAutoButton_Click(object sender, EventArgs e)
+        private void RequestMode(int index)
         {
-            SendSerialCommand("mode-0");
-            modeStatusLabel.Text = "● 自动模式";
-            modeStatusLabel.ForeColor = successColor;
-            servoOnButton.Enabled = false;
-            servoOffButton.Enabled = false;
-            motorOnButton.Enabled = false;
-            motorOffButton.Enabled = false;
+            SendSerialCommand(index == 0 ? "mode-0" : "mode-1");
         }
 
-        // 手动模式按钮
-        private void ModeManualButton_Click(object sender, EventArgs e)
+        private void TrackModeRequest(string command, DateTime sentAt)
         {
-            SendSerialCommand("mode-1");
-            modeStatusLabel.Text = "● 手动模式";
-            modeStatusLabel.ForeColor = warningColor;
-            servoOnButton.Enabled = true;
-            servoOffButton.Enabled = true;
-            motorOnButton.Enabled = true;
-            motorOffButton.Enabled = true;
+            if (command != "mode-0" && command != "mode-1") return;
+            _pendingMode = command == "mode-0" ? "AUTO" : "MAN";
+            _modeRequestedAt = sentAt;
+            _modeFeedback = "等待设备回报";
+            RefreshReportStatus();
         }
 
         // 舵机关按钮

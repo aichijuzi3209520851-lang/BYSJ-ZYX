@@ -39,3 +39,8 @@ emqx-*-windows-amd64/
 # diag/ 下的探针脚本与说明入库留存方法, 截图会过期故忽略
 05-Testing-Tool/diag/*.png
 .trae/
+.wix/
+03-EMQX-Server/dist/
+*.lnk
+06-Free-virtual-serialports/DATA/
+06-Free-virtual-serialports/VCOM_*.exe

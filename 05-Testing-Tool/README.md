@@ -10,6 +10,8 @@
 > 设计为**通用组件**：协议层与 UI 解耦，内置 "STM32-Greenhouse" 预设，也可自定义帧模板复用到任何
 > "串口设备 → 解析 → MQTT" 形态的项目。
 
+下载 [物联网链路调试台安装包](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/download/windows-2026.12.06/ZYX-IotLinkLab-1.1.1-win-x64.msi) 后从桌面或开始菜单启动。安装包自带 .NET 10 Desktop 运行时。需要验证上位机串口链路时，按 [USR-VCOM 配置说明](../06-Free-virtual-serialports) 建立一对串口。
+
 ## 界面截图
 
 | ① 设备模拟器（上行） | ② 订阅监控台 | ③ 控制台（下行） |

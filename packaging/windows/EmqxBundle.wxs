@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle Name="EMQX 5.0.26 与一键启动器" Manufacturer="BYSJ-ZYX"
+          Version="$(var.AppVersion)" UpgradeCode="{C4431E5A-5471-4FC5-8EA2-C0C1DE80A6B6}"
+          IconSourceFile="$(var.AppIcon)">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense"
+          LicenseUrl="https://github.com/emqx/emqx/blob/v5.0.26/LICENSE"
+          SuppressOptionsUI="yes" />
+    </BootstrapperApplication>
+
+    <util:RegistrySearch Id="VCRuntime" Root="HKLM" Bitness="always64"
+                         Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+                         Value="Version" Variable="VCRuntimeVersion" Result="value" />
+    <Chain>
+      <ExePackage Id="VCRuntimeX64" SourceFile="$(var.Redistributable)"
+                  DetectCondition="VCRuntimeVersion &gt;= v14.30.0.0"
+                  InstallArguments="/install /quiet /norestart" Permanent="yes" PerMachine="yes" Cache="remove">
+        <ExitCode Value="1638" Behavior="success" />
+      </ExePackage>
+      <MsiPackage SourceFile="$(var.EmqxMsi)" />
+    </Chain>
+  </Bundle>
+</Wix>

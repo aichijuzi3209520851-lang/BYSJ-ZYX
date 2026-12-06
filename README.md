@@ -51,6 +51,18 @@ PC 上位机通过串口解析后经 MQTT 上云，微信小程序订阅数据�
 | [`03-EMQX-Server`](./03-EMQX-Server) | EMQX 一键启动器（MQTT.exe）与服务器部署说明 | C# .NET 10 控制台 |
 | [`04-WeChat-Miniprogram`](./04-WeChat-Miniprogram) | 微信小程序：登录、温室首页、五项环境数据、设备控制、报警提醒、MQTT 配置与历史 | 原生小程序 / MQTT over WebSocket |
 | [`05-Testing-Tool`](./05-Testing-Tool) | 物联网链路调试台：固件帧模拟(上行) + MQTT 订阅监控 + 指令控制台(下行)，无硬件全链路联调，协议模板可复用 | C# .NET 10 WinForms / MQTTnet |
+| [`06-Free-virtual-serialports`](./06-Free-virtual-serialports) | USR-VCOM 下载入口与虚拟串口桥接配置 | Windows 虚拟串口 |
+| [`packaging/windows`](./packaging/windows) | Windows 安装包源码、构建脚本、安装与联调说明 | PowerShell / WiX |
+
+## Windows 安装包
+
+在 [Windows 发布页](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/tag/windows-2026.12.06) 下载三个安装包。适用于 Windows 11 x64 或配有相应运行时的 Windows 10 22H2 x64。
+
+1. 安装 EMQX 与一键启动器，再双击桌面的「启动 EMQX」。
+2. 安装智能温室 PC 上位机和物联网链路调试台，从桌面或开始菜单打开。
+3. 同一台电脑上的两个客户端都用 `127.0.0.1:1883`。需要让调试台通过串口给 PC 上位机发数据时，另装 [USR-VCOM](./06-Free-virtual-serialports) 并配置一对端口。
+
+观看安装后的操作顺序与数据链路，或从源码重新打包，见 [Windows 安装与联调](./packaging/windows/README.md)。
 
 ## 核心特性
 
@@ -130,6 +142,8 @@ Temp:26C   Humi:60%RH   Soil:35%(raw=1200)  Light:72%  Servo:OFF Motor:OFF  Mode
 
 ### 2. 启动 EMQX 服务器
 
+安装版已把服务端放在启动器旁，从开始菜单可启动、查看状态和停止。下面说明手动部署发行包时的目录配置。
+
 `03-EMQX-Server` 内的启动器可自动定位并启动 EMQX（默认路径 `D:\EMQX-MQTT\emqx-5.0.26-windows-amd64`，
 也识别 `D:\EMQX\emqx-*`；找不到时可在启动器同目录写 `emqx-path.txt` 指定 `bin` 路径）：
 
@@ -148,6 +162,8 @@ EMQX 发行包（52MB）已作为仓库 Release 附件提供：
 解压到 D 盘 1~2 级浅层目录（深路径会导致 Erlang 启动异常）。防火墙需放行 **1883 / 8083 / 18083** 端口。
 
 ### 3. 运行 PC 上位机
+
+安装版可从「智能温室 PC 上位机」快捷方式打开。需要开发时使用下面的编译方式。
 
 Visual Studio 2019+ 打开 `02-PC-UpperComputer/DHT11.csproj`（NuGet 会自动还原 MQTTnet 4.3.7），
 编译运行 `智能温室.exe`：
@@ -183,7 +199,7 @@ Visual Studio 2019+ 打开 `02-PC-UpperComputer/DHT11.csproj`（NuGet 会自动�
 
 | 配置项 | PC 上位机 | 微信小程序 |
 | --- | --- | --- |
-| 服务器 IP | `192.168.36.221` | `192.168.36.221` |
+| 服务器 IP | 同机用 `127.0.0.1`，异机填 Broker 地址 | 填手机能够访问的 Broker 地址 |
 | 端口 | 1883 (TCP) | 8083 (WebSocket) |
 | 数据主题 | 发布 `green/data` | 订阅 `green/data`（默认留空，手动输入） |
 | 控制主题 | 订阅 `green/control` | 发布 `green/control` |
@@ -197,6 +213,7 @@ Visual Studio 2019+ 打开 `02-PC-UpperComputer/DHT11.csproj`（NuGet 会自动�
 - [小程序说明](./04-WeChat-Miniprogram/README.md)
 - [MQTT 连接故障排查](./04-WeChat-Miniprogram/MQTT连接故障排查.md) / [真机调试指南](./04-WeChat-Miniprogram/真机调试MQTT连接指南.md)
 - [物联网链路调试台（无硬件联调）](./05-Testing-Tool/README.md)
+- [项目联调截图](./tupian)
 
 ## License
 

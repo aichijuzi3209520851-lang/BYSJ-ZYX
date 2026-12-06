@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -111,16 +111,22 @@ namespace DHT11
     /// </summary>
     public class SegmentedControl : Control
     {
-        private int _selectedIndex;
+        private int _selectedIndex = -1;
 
         public string[] Items { get; set; } = { "自动模式", "手动模式" };
         public int SelectedIndex
         {
             get { return _selectedIndex; }
-            set { _selectedIndex = Math.Max(0, Math.Min(Items.Length - 1, value)); Invalidate(); }
+            set
+            {
+                int index = Math.Max(-1, Math.Min(Items.Length - 1, value));
+                if (index == _selectedIndex) return;
+                _selectedIndex = index;
+                Invalidate();
+            }
         }
 
-        public event EventHandler SelectedChanged;
+        public event Action<int> SelectionRequested;
 
         public SegmentedControl()
         {
@@ -147,13 +153,16 @@ namespace DHT11
             }
 
             int segWidth = Width / Items.Length;
-            Rectangle selRect = new Rectangle(_selectedIndex * segWidth + 3, 3, segWidth - 6, Height - 7);
-            using (GraphicsPath sel = RoundedButton.CreateRoundedPath(selRect, selRect.Height / 2))
-            using (SolidBrush selBrush = new SolidBrush(Color.White))
+            if (_selectedIndex >= 0)
             {
-                g.FillPath(selBrush, sel);
-                using (Pen rim = new Pen(Color.FromArgb(150, 21, 128, 61), 1.4f))
-                    g.DrawPath(rim, sel);
+                Rectangle selRect = new Rectangle(_selectedIndex * segWidth + 3, 3, segWidth - 6, Height - 7);
+                using (GraphicsPath sel = RoundedButton.CreateRoundedPath(selRect, selRect.Height / 2))
+                using (SolidBrush selBrush = new SolidBrush(Color.White))
+                {
+                    g.FillPath(selBrush, sel);
+                    using (Pen rim = new Pen(Color.FromArgb(150, 21, 128, 61), 1.4f))
+                        g.DrawPath(rim, sel);
+                }
             }
 
             for (int i = 0; i < Items.Length; i++)
@@ -163,7 +172,7 @@ namespace DHT11
                 using (Font f = AppTheme.FontUi(9F, on))
                 {
                     TextRenderer.DrawText(g, Items[i], f, r,
-                        on ? AppTheme.Primary : AppTheme.TextSecondary,
+                        on && Enabled ? AppTheme.Primary : AppTheme.TextSecondary,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                 }
             }
@@ -174,11 +183,7 @@ namespace DHT11
             base.OnMouseClick(e);
             if (e.Button != MouseButtons.Left) return;
             int idx = Math.Min(Items.Length - 1, Math.Max(0, e.X * Items.Length / Width));
-            if (idx != _selectedIndex)
-            {
-                SelectedIndex = idx;
-                SelectedChanged?.Invoke(this, EventArgs.Empty);
-            }
+            if (Enabled && idx != _selectedIndex) SelectionRequested?.Invoke(idx);
         }
     }
 }

@@ -5,7 +5,7 @@
     <AssemblyName>IotLinkLab</AssemblyName>
     <RootNamespace>IotLinkLab</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Product>物联网链路调试台</Product>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
