@@ -17,6 +17,8 @@ STM32 智能温室物联网系统的**PC 端**：通过串口接收下位机环�
 | --- | --- |
 | ![登录页](./screenshots/login.png) | ![主界面](./screenshots/main.png) |
 
+[虚拟串口联调实拍](../tupian/README.md#pc-上位机)展示上位机收到数据后的读数、曲线和日志。
+
 ## 界面设计规范（v2.5 改版）
 
 视觉语言为"**温室绿 + 暖木 + 奶油白**"浅色系（Organic Biophilic，配色取自 ui-ux-pro-max

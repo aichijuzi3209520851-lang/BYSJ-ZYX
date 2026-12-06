@@ -1,4 +1,10 @@
-# 智能温室大棚物联网监测系统 · Smart Greenhouse IoT System
+# 智能温室大棚物联网监测系统
+
+![晨光下的玻璃温室，苗床之间布有环境传感器，温室后方装有风扇](./tupian/illustrations/greenhouse-cover.jpg)
+
+用 STM32 采集温湿度、土壤湿度、光照和空气质量，在电脑上看趋势，在微信里查报警、开天窗和关风扇。没有单片机时，也能用调试台模拟设备。
+
+[Windows 安装包](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/tag/windows-2026.12.06) · [界面实拍](#界面实拍) · [各司其职](#各司其职) · [数据怎么走](#数据怎么走) · [快速开始](#快速开始)
 
 ![STM32](https://img.shields.io/badge/STM32-F103C8T6-blue?style=for-the-badge&logo=stmicroelectronics&logoColor=white)
 ![Bare-metal](https://img.shields.io/badge/固件-裸机分时隙主循环-2496ED?style=for-the-badge)
@@ -7,52 +13,52 @@
 ![WeChat](https://img.shields.io/badge/微信小程序-Native-07C160?style=for-the-badge&logo=wechat&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
-一套完整的**毕业设计级**温室大棚物联网监测系统：STM32 下位机采集温室环境数据，
-PC 上位机通过串口解析后经 MQTT 上云，微信小程序订阅数据并可下发控制指令，
-实现"**感知 — 传输 — 展示 — 控制**"全链路闭环。
+## 界面实拍
 
-> **固件基线说明**：当前 `main` 分支为**裸机分时隙主循环**版本（结构简单、便于答辩演示与现场排障）。
-> 早期 FreeRTOS 四任务版本（采集/报警/通信/显示 + 队列 + 互斥锁）完整保留在固件仓的
-> [`rtos-backup`](https://github.com/aichijuzi3209520851-lang/STM32-IoT-Greenhouse/tree/rtos-backup) 分支，作为对照实现，不参与主线运行。
-
-```
-┌────────────────────────────────────────────┐
-│      微信小程序 · MQTT over WebSocket      │
-│       端口 8083 · 数据展示/报警提醒        │
-└────────────────────────────────────────────┘
-                       │  订阅 green/data ▲
-                       │  发布 green/control ▼
-┌────────────────────────────────────────────┐
-│         EMQX MQTT Broker (5.0.26)          │
-│     MQTT:1883 · WS:8083 · 控制台:18083     │
-└────────────────────────────────────────────┘
-                       │  green/data (JSON,QoS1) ▲
-                       │  green/control 透传 ▼
-┌────────────────────────────────────────────┐
-│     PC 上位机 智能温室.exe (WinForms)      │
-│       串口解析 · 曲线展示 · 指令转发       │
-└────────────────────────────────────────────┘
-                       │  环境数据帧 Temp/Humi/Soil/Light/Air ▲
-                       │  mode/DUOJ/MOTOR 指令 ▼
-┌────────────────────────────────────────────┐
-│          STM32F103C8T6 · 裸机主循环        │
-│      采集 → 显示 → 打印 → 指令 → 报警      │
-│   DHT11 · 土壤湿度 · 光照 · 烟雾(MQ-2)     │
-│     OLED · LED · 蜂鸣器 · 舵机 · 电机      │
-└────────────────────────────────────────────┘
-```
-
-## 仓库结构
-
-| 目录 | 内容 | 技术栈 |
+| 小程序首页 | 环境监测 | 设备控制 |
 | --- | --- | --- |
-| [`01-STM32-Firmware`](./01-STM32-Firmware) | 下位机固件：裸机分时隙主循环、四路传感采集、OLED 显示、声光报警、执行器联动、双串口指令毫秒级响应 | C / Keil MDK5 / 标准外设库 |
-| [`02-PC-UpperComputer`](./02-PC-UpperComputer) | PC 上位机：串口解析、曲线图表、MQTT 发布/订阅转发、登录鉴权 | C# .NET Framework 4.7.2 / WinForms / MQTTnet |
-| [`03-EMQX-Server`](./03-EMQX-Server) | EMQX 一键启动器（MQTT.exe）与服务器部署说明 | C# .NET 10 控制台 |
-| [`04-WeChat-Miniprogram`](./04-WeChat-Miniprogram) | 微信小程序：登录、温室首页、五项环境数据、设备控制、报警提醒、MQTT 配置与历史 | 原生小程序 / MQTT over WebSocket |
-| [`05-Testing-Tool`](./05-Testing-Tool) | 物联网链路调试台：固件帧模拟(上行) + MQTT 订阅监控 + 指令控制台(下行)，无硬件全链路联调，协议模板可复用 | C# .NET 10 WinForms / MQTTnet |
-| [`06-Free-virtual-serialports`](./06-Free-virtual-serialports) | USR-VCOM 下载入口与虚拟串口桥接配置 | Windows 虚拟串口 |
-| [`packaging/windows`](./packaging/windows) | Windows 安装包源码、构建脚本、安装与联调说明 | PowerShell / WiX |
+| ![小程序首页，展示温室背景、环境监测和设备控制入口](./tupian/屏幕截图%202026-12-06%20231320.png) | ![环境监测页，显示连接状态和环境读数](./tupian/屏幕截图%202026-12-06%20231326.png) | ![设备控制页，显示手动模式和天窗、风扇状态](./tupian/屏幕截图%202026-12-06%20231334.png) |
+
+| PC 上位机 | 物联网链路调试台 |
+| --- | --- |
+| ![上位机收到串口数据，显示环境数值、趋势曲线和日志](./tupian/屏幕截图%202026-12-06%20231410.png) | ![调试台的发送设置、帧预览、JSON 载荷和运行日志](./tupian/屏幕截图%202026-12-06%20232056.png) |
+
+[查看全部 10 张截图与联调步骤](./tupian/README.md)
+
+## 各司其职
+
+![六个火柴人从左到右、从上到下分别是 STM32、PC 上位机、EMQX、微信小程序、调试台和 VCOM](./tupian/illustrations/greenhouse-roles.jpg)
+
+| 角色 | 负责什么 | 技术栈 |
+| --- | --- | --- |
+| [STM32 固件](./01-STM32-Firmware) | 给环境「量体温」。采集传感器、刷新 OLED、触发声光报警，并驱动天窗和风扇。 | C / Keil MDK5 / 标准外设库 |
+| [PC 上位机](./02-PC-UpperComputer) | 把串口帧翻译成 MQTT JSON，绘制曲线、导出 CSV，把合法控制指令送回串口。 | .NET Framework 4.7.2 / WinForms / MQTTnet |
+| [EMQX 与启动器](./03-EMQX-Server) | 当「邮差」，按主题把消息送给订阅的客户端。启动器负责启动、停止、查询状态和打开管理后台。 | EMQX 5.0.26 / .NET 10 |
+| [微信小程序](./04-WeChat-Miniprogram) | 在手机上看五项读数、报警和更新时间，操作天窗与风扇，等待设备回报。 | 原生小程序 / MQTT over WebSocket |
+| [物联网链路调试台](./05-Testing-Tool) | 模仿温室设备，生成正常、随机、报警或故障帧，支持 MQTT 监控、发指令和模拟设备状态。 | .NET 10 / WinForms / MQTTnet |
+| [USR-VCOM](./06-Free-virtual-serialports) | 给调试台和上位机搭一对互通串口，让模拟帧走真实的上位机串口解析逻辑。 | Windows 虚拟串口 |
+
+主线固件使用裸机分时隙主循环。采集、报警、通信、显示拆为四任务的 FreeRTOS 版本保存在 [`rtos-backup` 分支](https://github.com/aichijuzi3209520851-lang/STM32-IoT-Greenhouse/tree/rtos-backup)。
+
+## 数据怎么走
+
+![真实设备的上行由 STM32 经串口到上位机，再经 EMQX 到小程序。下行从小程序经 EMQX 到上位机，再由串口将指令送回 STM32。](./tupian/illustrations/greenhouse-data-flow.jpg)
+
+绿色向右是环境数据与状态回报，橙色向左是控制指令。图中的箭头在上位机处断开，左段走串口，右段走 MQTT。
+
+| 方向 | 路径 |
+| --- | --- |
+| **上行 · 环境与状态** | STM32 → 9600 波特串口文本帧 → 上位机解析为 JSON → EMQX 转发 `green/data` → 小程序显示读数和设备状态 |
+| **下行 · 控制指令** | 小程序发布 `green/control` → EMQX 转发 → 上位机将合法纯文本指令写入串口 → STM32 执行 → 状态随之后的上行帧回报 |
+
+**电脑端连 `1883`（MQTT TCP），小程序连 `8083`（MQTT WebSocket，路径 `/mqtt`），浏览器用 `18083` 打开管理后台。** 实际订阅由上位机、小程序和调试台等客户端建立。Dashboard 的 WebSocket 客户端可以另订阅 `green/data` 或 `green/control` 观察报文。
+
+### 没有硬件时的两种接法
+
+| 想验证什么 | 怎么连 |
+| --- | --- |
+| 上位机能收到数据并发布到 MQTT | **调试台 COM20 → VCOM → 上位机 COM21 → EMQX → 小程序**。两边波特率均填 `9600`。让调试台断开 MQTT，只同步写串口，这样 `green/data` 由上位机单独发布。 |
+| 小程序能收到数据、发送指令并看到模拟回报 | **调试台 ⇄ EMQX ⇄ 小程序**。调试台连上 Broker 并开启定时发送，直接发布 `green/data`。调试台经 MQTT 收到指令后更新模拟状态，在后续帧回报。 |
 
 ## Windows 安装包
 
@@ -66,9 +72,7 @@ PC 上位机通过串口解析后经 MQTT 上云，微信小程序订阅数据�
 
 ## 核心特性
 
-- **三层架构、一份数据**：固件（1.5s/帧）→ 上位机（解析 + 发布 `green/data`）→ 小程序（订阅展示 / 下发控制）
 - **下位机裸机主循环**：`while(1)` 分时隙顺序执行 采集 → OLED 刷新 → 协议帧打印 → 串口指令消费 → 报警联动，周期 = 各步耗时 + 1.5s 延时；USART1/USART3 中断收帧、主循环消费，指令响应为**毫秒级**；ISR 共享变量统一 `volatile` 声明，DHT11 µs 级时序以关中断保护
-- **控制下行链路**：任意 MQTT 客户端向 `green/control` 发指令 → 上位机原文透传串口 → 固件执行（模式切换 / 天窗舵机 / 风扇电机）；小程序「执行器」页与任意 MQTT 客户端均可下发
 - **统一报警阈值（三端一致，固件为权威判定源）**：
 
   | 指标 | 报警条件 | 联动 |
@@ -151,9 +155,7 @@ Temp:26C   Humi:60%RH   Soil:35%(raw=1200)  Light:72%  Servo:OFF Motor:OFF  Mode
 - 命令行 `MQTT.exe status` / `MQTT.exe stop` → 查看状态 / 停止服务器
 
 > Dashboard 端口由 `etc/emqx.conf` 的 `dashboard.listeners.http.bind` 决定，启动器会自动读取。
-> 默认是 EMQX 官方的 **18083**。若某次启动报 `eacces` 无法绑定，说明该端口被 Windows 的
-> 端口排除区间占用了（区间由 Hyper-V 主机网络服务占据，每次开机重新随机分配），
-> 此时把配置临时改成别的端口（如 18200）即可。详见
+> 默认使用 **18083**。若启动报 `eacces`，可先检查端口是否落入 Windows 排除区间。确认被排除时，可将后台端口改为可用端口，例如 18200。详见
 > [`03-EMQX-Server/README.md`](./03-EMQX-Server/README.md) 的「端口被 Windows 保留」一节。
 
 EMQX 发行包（52MB）已作为仓库 Release 附件提供：
@@ -168,7 +170,7 @@ EMQX 发行包（52MB）已作为仓库 Release 附件提供：
 Visual Studio 2019+ 打开 `02-PC-UpperComputer/DHT11.csproj`（NuGet 会自动还原 MQTTnet 4.3.7），
 编译运行 `智能温室.exe`：
 
-1. 选择串口、9600 波特率 → 连接串口
+1. 使用演示账号与密码 `admin` 登录，选择串口与 9600 波特率后连接。
 2. MQTT 服务器填 EMQX 主机 IP + `:1883` → 连接 MQTT（发布主题 `green/data` / 订阅主题 `green/control`）
 3. 勾选"自动发布数据到 MQTT"即可看到日志持续发布
 
@@ -176,24 +178,13 @@ Visual Studio 2019+ 打开 `02-PC-UpperComputer/DHT11.csproj`（NuGet 会自动�
 
 微信开发者工具导入 `04-WeChat-Miniprogram`，勾选"不校验合法域名"。
 
-**小程序已新增登入页**（全幅温室实拍封面 + 玻璃表单卡，风格与首页一致），启动即进入登入页；
-账号 `zyx` / 密码 `zyx`。登录态存于本地 storage，三个 tab 页在 `onShow` 时自检，未登录会 `reLaunch` 回登入页；
-首页底部提供「退出登录」入口。
-
-> 封面图 `images/login-cover.jpg`（750×1624，197 KB）取自 [Unsplash](https://unsplash.com/photos/plants-inside-greenhouse-igULa1x0zkA)，
-> 遵循 Unsplash License（可免费商用、无需署名）。降饱和、暗部染品牌绿、竖向压暗三条调色已烘焙进 JPEG 本身。
-> 微信 `<image>` 组件对 CSS `filter` 的支持随基础库浮动，写在 WXSS 里会造成「新库双重压暗、老库完全无效」两种画风。
-
-登录后：传感器页 → 配置 → 填入 EMQX 主机 IP、WebSocket 端口 `8083`、订阅主题 `green/data` → 保存并连接。
-连接过的配置会自动存入历史，下次一键回填。
-
-> 注：登入页仅作前端闸门（凭据硬编码在 `pages/login/login.js`），不构成真实安全边界，适用于课程/演示场景。
+1. 用演示账号与密码 `zyx` 登录。首页进入「环境监测」，点「设置连接」。填写手机能访问的 EMQX 地址、WebSocket 端口 `8083`、主题 `green/data`，再点「保存并连接」。
+2. 切到「设备控制」，点击「重新连接」，等待设备状态上报。选择「手动控制」，等模式回报后操作天窗或风扇。
+3. 登录记忆、连接历史和主题选择保存在本机。四页背景和使用细节见[小程序说明](./04-WeChat-Miniprogram/README.md)。
 
 ### 5. 无硬件联调（可选）
 
-实物不在身边时，用 [`05-Testing-Tool`](./05-Testing-Tool) 的**物联网链路调试台**模拟固件帧：
-`IotLinkLab.exe` 连接 EMQX → 设备模拟器「开始定时发送」→ 小程序即可看到实时数据；
-小程序下发指令 → 工具日志显示固件回显。详见 [05-Testing-Tool/README](./05-Testing-Tool/README.md)。
+安装[物联网链路调试台](./05-Testing-Tool/README.md)，根据[两种接法](#没有硬件时的两种接法)选一路。在「设备模拟器」先点「手动发一帧」，确认目标端收到后，再点「定时发送」。需要看曲线波动时，在正常态勾选「随机波动」。
 
 ## 各端默认配置速查
 
@@ -213,7 +204,8 @@ Visual Studio 2019+ 打开 `02-PC-UpperComputer/DHT11.csproj`（NuGet 会自动�
 - [小程序说明](./04-WeChat-Miniprogram/README.md)
 - [MQTT 连接故障排查](./04-WeChat-Miniprogram/MQTT连接故障排查.md) / [真机调试指南](./04-WeChat-Miniprogram/真机调试MQTT连接指南.md)
 - [物联网链路调试台（无硬件联调）](./05-Testing-Tool/README.md)
-- [项目联调截图](./tupian)
+- [项目联调截图与插图来源](./tupian/README.md)
+- [Windows 安装包构建与联调说明](./packaging/windows/README.md)
 
 ## License
 

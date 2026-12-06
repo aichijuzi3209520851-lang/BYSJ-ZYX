@@ -14,6 +14,8 @@
 
 ## 界面截图
 
+[设备模拟、运行日志与连接设置实拍](../tupian/README.md#物联网链路调试台)
+
 | ① 设备模拟器（上行） | ② 订阅监控台 | ③ 控制台（下行） |
 | --- | --- | --- |
 | ![设备模拟器](./screenshots/ui-v3/sim-default.png) | ![订阅监控台](./screenshots/ui-v3/monitor-default.png) | ![控制台](./screenshots/ui-v3/control-default.png) |
