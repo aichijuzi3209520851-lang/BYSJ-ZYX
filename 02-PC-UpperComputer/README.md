@@ -9,6 +9,8 @@ STM32 智能温室物联网系统的**PC 端**：通过串口接收下位机环�
 
 > 系统总览、固件、EMQX、小程序请见仓库根目录 README。
 
+日常使用可下载 [上位机安装包](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/download/windows-2026.12.06/ZYX-UpperComputer-2.5.1-win-x64.msi)，安装后从桌面或开始菜单启动。登录账号与密码均为 `admin`。同一台电脑上的 EMQX 地址填 `127.0.0.1:1883`。
+
 ## 界面截图
 
 | 登录页 | 主界面（手动模式） |
@@ -26,6 +28,7 @@ STM32 智能温室物联网系统的**PC 端**：通过串口接收下位机环�
   `RoundedButton`（圆角 8px、高度 32px、悬停/按压态、禁用降透明），模式切换为
   `SegmentedControl` 分段控件，天窗/风扇"开=实心 / 关=空心"，坐标按 8px 网格在
   `ApplyResponsiveLayout` 统一计算
+- **读数卡片**：八张卡使用统一细边框，图标与名称顶部对齐。读数与单位分行对齐，异常用红字和具体原因标识。
 - **设计令牌单一真源**：`AppTheme.cs` 集中定义色板/圆角/间距/字体，控件不写魔法数
 
 ## 功能
@@ -43,7 +46,7 @@ STM32 智能温室物联网系统的**PC 端**：通过串口接收下位机环�
 
 ## 编译与运行
 
-Visual Studio 2019+ 打开 `DHT11.csproj`（NuGet 自动还原 MQTTnet 4.3.7，或使用 `packages/` 目录），编译生成 `智能温室.exe`：
+Visual Studio 2019+ 打开 `DHT11.csproj`（NuGet 按项目的 PackageReference 还原 MQTTnet 4.3.7），编译生成 `智能温室.exe`：
 
 0. 启动后先登录：默认账号 `admin`、密码 `admin`（点「退出」或关闭登录窗则直接结束程序）
 1. 选择串口、9600 波特率 → 连接串口

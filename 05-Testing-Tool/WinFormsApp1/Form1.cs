@@ -21,6 +21,7 @@ namespace IotLinkLab
         private Card _settingsCard = null!;
         private SplitContainer _split = null!;
         private Panel _content = null!;
+        private Panel _contentViewport = null!;
         private Panel _statusBar = null!;
 
         private TextBox _hostBox = null!, _portBox = null!, _dataTopicBox = null!, _controlTopicBox = null!;
@@ -91,7 +92,7 @@ namespace IotLinkLab
             _monTab = new MonitorTab();
             _ctlTab = new ControlTab();
 
-            Text = "物联网链路调试台 · IoT Link Lab v1.1";
+            Text = $"物联网链路调试台 · IoT Link Lab v{typeof(Form1).Assembly.GetName().Version!.ToString(3)}";
             // 窗口图标: 显式从 assets/app.ico 读取, 保证标题栏/任务栏图标与 exe 内嵌图标(ApplicationIcon)
             // 以及界面左上角 app-mark.png 同源。若素材缺失则回退到 exe 自带图标。
             Icon = LoadAppIcon();
@@ -676,7 +677,13 @@ namespace IotLinkLab
             _content.Controls.Add(_simTab);
             _content.Controls.Add(_ctlTab);
             _content.Controls.Add(_monTab);
-            _split.Panel1.Controls.Add(_content);
+            _contentViewport = new Panel
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.PageBg, AutoScroll = true,
+                AutoScrollMinSize = new Size(0, UiFit.S(490))
+            };
+            _contentViewport.Controls.Add(_content);
+            _split.Panel1.Controls.Add(_contentViewport);
 
             _split.Panel2.Controls.Add(BuildLogCard());
         }
@@ -1035,6 +1042,7 @@ namespace IotLinkLab
 
                     using (Diag.T("ALM.Rows"))
                     {
+                        _contentViewport.AutoScrollMinSize = new Size(0, UiFit.S(490));
                         SetVisible(_settingsCard, _settingsOpen);
                         // 抽屉里 3 行输入(32+8+32+8+32=112) + 卡片上下 Padding(GapXs×2=8) + 上下 Margin(GapSm×2=16)
                         SetRowHeight(_root, 1, _settingsOpen ? UiFit.S(136) : 0);
@@ -1455,9 +1463,7 @@ namespace IotLinkLab
                 {
                     await _link.PublishAsync(topic, payload, qos1);
                     Log($"[上行指令] {topic} -> {payload}{(qos1 ? " (QoS1)" : "")}", Theme.LogOk);
-                    // 固件模拟回显: 下一帧即反映设备状态变化
-                    _simTab.HandleControlCommand(payload);
-                    SyncDeviceEcho();
+                    // 模拟器统一处理订阅收到的控制指令，本地发布也由 Broker 回送一次。
                 }
                 catch (Exception ex) { Log("发布失败: " + ex.Message, Theme.LogErr); }
             });
@@ -1515,6 +1521,7 @@ namespace IotLinkLab
                         ResumeLayout(true);
                     }
                 }
+                _contentViewport.AutoScrollPosition = Point.Empty;
                 using (Diag.T("ST.RelayoutTab")) RelayoutActiveTab(want);
             }
             using (Diag.T("ST.Nav"))

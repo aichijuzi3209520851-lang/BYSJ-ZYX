@@ -1,6 +1,9 @@
 # EMQX MQTT 服务器 · 部署与一键启动器
 
 本目录包含 EMQX 本地服务器的**一键启动器**源码（`MQTT.exe`）。
+
+Windows 使用者可下载 [EMQX 服务端与一键启动器安装包](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/download/windows-2026.12.06/ZYX-EMQX-5.0.26-Setup-1.0.1-win-x64.exe)。安装包带有 EMQX 5.0.26、启动器和微软 Visual C++ x64 运行库。安装后双击桌面「启动 EMQX」，或在开始菜单查找「查看 EMQX 状态」「停止 EMQX」。
+
 EMQX 完整发行版已作为本仓库 Release 附件提供（52MB，免官网下载）：
 
 > **⬇️ 直接下载**：[emqx-5.0.26-windows-amd64.zip](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/download/emqx-5.0.26/emqx-5.0.26-windows-amd64.zip)（Release 页：[emqx-5.0.26](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/tag/emqx-5.0.26)）
@@ -9,9 +12,7 @@ EMQX 完整发行版已作为本仓库 Release 附件提供（52MB，免官网�
 
 `MQTT.csproj` 为 .NET 10 控制台程序（`Program.cs`），功能：
 
-- **四级定位 EMQX 安装目录**：① 启动器同目录的 `emqx-path.txt` / `emqx-path.cfg`（写 `bin` 路径或发行包根目录都行）
-  ② 环境变量 `EMQX_HOME` ③ 常见路径清单（含 `D:\EMQX\emqx-*`、`D:\EMQX-MQTT\emqx-*` 等）
-  ④ 扫描 C/D 盘 1~3 级目录找 `emqx*-windows*` / `emqx-<数字>*`
+- 启动器优先使用同目录路径配置，再查找安装包带的 `emqx/bin`。手动部署时还可以用 `EMQX_HOME` 或常见的 C/D 盘路径。
 - **自动读取实际配置的 Dashboard 端口**：解析 `etc/emqx.conf` 与 `data/configs/cluster.hocon` 里
   `dashboard.listeners.http.bind`，再依次探测「配置值 → 18083 → 18200」哪个真的在监听。
   **不硬编码 18083**——端口是可配置的，本机就曾因端口被 Windows 排除区间占用而临时改过；

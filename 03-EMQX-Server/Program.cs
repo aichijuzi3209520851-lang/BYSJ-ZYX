@@ -80,7 +80,12 @@ if (mode is "stop")
         return;
     }
     Msg("▶ 正在停止 EMQX ...", ConsoleColor.Cyan);
-    RunEmqxCommand(stopDir, "stop");
+    if (!RunEmqxCommand(stopDir, "stop"))
+    {
+        Msg("✘ 停止失败，请确认运行的是当前安装目录的 EMQX。", ConsoleColor.Red);
+        Exit(pause: true);
+        return;
+    }
     Msg("✔ 已执行停止命令,EMQX 正在关闭。", ConsoleColor.Green);
     Exit();
     return;
@@ -180,7 +185,7 @@ void Exit(bool pause = false)
     Console.WriteLine();
     if (!pause || Console.IsInputRedirected)
     {
-        if (!pause) Msg("(本窗口将在 3 秒后自动关闭,EMQX 会继续在后台运行)", ConsoleColor.DarkGray);
+        if (!pause) Msg("(本窗口将在 3 秒后自动关闭)", ConsoleColor.DarkGray);
         for (int i = 3; i > 0 && !Console.IsInputRedirected; i--) { Thread.Sleep(1000); }
         return;
     }
@@ -244,6 +249,10 @@ string? FindEmqxBinDir()
         }
         catch { /* 配置文件读不了就跳过 */ }
     }
+
+    // 安装包把官方运行时放在启动器旁边。保留自定义路径配置的优先级。
+    string bundledBin = Path.Combine(exeDir, "emqx", "bin");
+    if (IsEmqxBinDir(bundledBin)) return bundledBin;
 
     // ---------- 候选 2:环境变量 ----------
     try

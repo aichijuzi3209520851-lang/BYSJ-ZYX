@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+<?if $(var.AppId) = Emqx ?>
+  <?define AppScope = perUser ?>
+<?else?>
+  <?define AppScope = perUserOrMachine ?>
+<?endif?>
+  <Package Id="io.github.bysjzyx.$(var.AppId)" Name="$(var.AppName)" Manufacturer="BYSJ-ZYX"
+           Version="$(var.AppVersion)" Language="2052" Scope="$(var.AppScope)">
+    <MajorUpgrade DowngradeErrorMessage="此电脑已安装更高版本。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <Icon Id="ProductIcon" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX" />
+<?if $(var.AppId) = UpperComputer ?>
+    <Property Id="NETFRAMEWORK_RELEASE">
+      <RegistrySearch Id="NetFrameworkReleaseSearch" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"
+                      Name="Release" Type="raw" Bitness="always32" />
+    </Property>
+    <Launch Condition="Installed OR NETFRAMEWORK_RELEASE &gt;= &quot;#461808&quot;"
+            Message="请先在 Windows 中安装 .NET Framework 4.7.2 或更新版本。" />
+<?endif?>
+
+<?if $(var.AppId) = Emqx ?>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="$(var.InstallName)" />
+      </Directory>
+    </StandardDirectory>
+<?else?>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="$(var.InstallName)" />
+    </StandardDirectory>
+<?endif?>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenu" Name="$(var.AppName)" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="Main">
+      <Files Directory="INSTALLFOLDER" Include="!(bindpath.Payload)\**" />
+      <Component Directory="AppMenu" Id="MenuShortcuts">
+        <Shortcut Id="StartApp" Name="$(var.StartName)" Target="[INSTALLFOLDER]$(var.AppExe)"
+                  WorkingDirectory="INSTALLFOLDER" Icon="ProductIcon" />
+<?if $(var.AppId) = Emqx ?>
+        <Shortcut Id="StopEmqx" Name="停止 EMQX" Target="[INSTALLFOLDER]MQTT.exe"
+                  Arguments="stop" WorkingDirectory="INSTALLFOLDER" Icon="ProductIcon" />
+        <Shortcut Id="StatusEmqx" Name="查看 EMQX 状态" Target="[INSTALLFOLDER]MQTT.exe"
+                  Arguments="status" WorkingDirectory="INSTALLFOLDER" Icon="ProductIcon" />
+<?endif?>
+        <RemoveFolder Id="RemoveAppMenu" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\BYSJ-ZYX\$(var.AppId)" Name="StartMenu"
+                       Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+      <Component Directory="DesktopFolder" Id="DesktopShortcut">
+        <Shortcut Id="DesktopApp" Name="$(var.StartName)" Target="[INSTALLFOLDER]$(var.AppExe)"
+                  WorkingDirectory="INSTALLFOLDER" Icon="ProductIcon" />
+        <RegistryValue Root="HKCU" Key="Software\BYSJ-ZYX\$(var.AppId)" Name="Desktop"
+                       Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+<?if $(var.AppId) = Emqx ?>
+      <Component Directory="INSTALLFOLDER" Subdirectory="emqx\data\configs" Id="EmqxDataDirectory">
+        <CreateFolder />
+        <RegistryValue Root="HKCU" Key="Software\BYSJ-ZYX\Emqx" Name="Data"
+                       Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+      <Component Directory="INSTALLFOLDER" Subdirectory="emqx\log" Id="EmqxLogDirectory">
+        <CreateFolder />
+        <RegistryValue Root="HKCU" Key="Software\BYSJ-ZYX\Emqx" Name="Log"
+                       Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+<?endif?>
+    </Feature>
+  </Package>
+</Wix>
