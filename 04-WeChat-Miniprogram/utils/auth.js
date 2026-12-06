@@ -6,7 +6,7 @@
  *   1. 账号密码的比对发生在 pages/login/login.js 内部, 本模块只负责状态的读写
  *   2. tabBar 三个页面无法被登录页拦截跳转, 因此各自在 onShow 首行调用 guardLogin()
  *   3. 存储值用对象承载时间戳, 便于日后追溯登录时刻(读取时按真值判断)
- *   4. 存储键用 login_state, 与 mqtt_host/mqtt_port/mqtt_topic/mqtt_history 命名空间区分
+ *   4. 存储键用 login_state, 与 mqtt_config/mqtt_history 命名空间区分
  */
 
 const LOGIN_KEY = 'login_state'

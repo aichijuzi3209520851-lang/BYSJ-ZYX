@@ -1228,6 +1228,13 @@ namespace DHT11
                 LogMessage($"成功连接到 {_serialPort.PortName}，波特率: {_serialPort.BaudRate}");
                 LogMessage("等待接收数据...");
             }
+            catch (UnauthorizedAccessException)
+            {
+                string port = comPortComboBox.SelectedItem.ToString();
+                lblStatus.Text = "● 串口打开失败";
+                lblStatus.ForeColor = dangerColor;
+                LogMessage($"串口 {port} 被占用或访问受限。请关闭占用程序；用调试台联调时，两端须选择虚拟串口对的不同端口。", Color.Red);
+            }
             catch (Exception ex)
             {
                 MessageBox.Show($"串口打开失败:\n{ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -2492,7 +2499,7 @@ namespace DHT11
                 string topic = e.ApplicationMessage.Topic;
                 string payload = Encoding.UTF8.GetString(e.ApplicationMessage.PayloadSegment.Array,
                     e.ApplicationMessage.PayloadSegment.Offset,
-                    e.ApplicationMessage.PayloadSegment.Count);
+                    e.ApplicationMessage.PayloadSegment.Count).Trim();
 
                 // 只处理订阅的控制主题, 防止其他发布者的消息被误转发到串口
                 if (topic != _mqttSubscribeTopic)
@@ -2503,13 +2510,34 @@ namespace DHT11
                 // 在UI线程中处理
                 SafeInvoke(delegate
                 {
+                    switch (payload)
+                    {
+                        case "mode-0":
+                        case "mode-1":
+                        case "DUOJ-0":
+                        case "DUOJ-1":
+                        case "MOTOR-0":
+                        case "MOTOR-1":
+                            break;
+                        default:
+                            LogMessage($"[MQTT忽略] 主题:{topic}，消息不是设备控制指令。请检查订阅主题（默认 green/control）。", Color.Orange);
+                            return;
+                    }
+
                     LogMessage($"[MQTT接收] 主题:{topic} 消息:{payload}", Color.Purple);
 
                     // 将MQTT消息通过串口发送到单片机
                     if (_serialPort != null && _serialPort.IsOpen)
                     {
-                        _serialPort.WriteLine(payload);
-                        LogMessage($"[转发到串口] {payload}", Color.Blue);
+                        try
+                        {
+                            _serialPort.WriteLine(payload);
+                            LogMessage($"[转发到串口] {payload}", Color.Blue);
+                        }
+                        catch (TimeoutException)
+                        {
+                            LogMessage($"[串口写入超时] {_serialPort.PortName} 未能发送指令 {payload}。请检查接线及串口是否接到 STM32 或虚拟串口对端。", Color.Red);
+                        }
                     }
                     else
                     {

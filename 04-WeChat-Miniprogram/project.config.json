@@ -29,7 +29,17 @@
   "compileType": "miniprogram",
   "simulatorPluginLibVersion": {},
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      { "type": "file", "value": "images/bg-actuator.jpg" },
+      { "type": "file", "value": "images/bg-home.jpg" },
+      { "type": "file", "value": "images/bg-sensor.jpg" },
+      { "type": "file", "value": "images/hero-dew.jpg" },
+      { "type": "file", "value": "images/hero-golden.jpg" },
+      { "type": "file", "value": "images/hero-vent.jpg" },
+      { "type": "file", "value": "images/login-cover.jpg" },
+      { "type": "file", "value": "images/illustration-nursery.jpg" },
+      { "type": "file", "value": "images/illustration-greenhouse.jpg" }
+    ],
     "include": []
   },
   "appid": "wx5afc00ee98752396",

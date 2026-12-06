@@ -4,6 +4,7 @@
 // 已登录用户再次打开小程序时, onLoad 直接跳首页, 不再看到本页
 
 const { isLoggedIn, saveLogin } = require('../../utils/auth')
+const { applyAppearance } = require('../../utils/appearance')
 
 /* 本地比对常量: 本项目是教学/毕设的简化鉴权, 不做后端校验, 也不在界面上暴露 */
 const ACCOUNT = 'zyx'
@@ -14,7 +15,10 @@ Page({
     account: '',
     password: '',
     ready: false,       // 登录态判定完成后才显示表单, 避免已登录用户瞥见表单
-    submitting: false
+    submitting: false,
+    errorField: '',
+    errorMessage: '',
+    passwordFocused: false
   },
 
   onLoad() {
@@ -32,14 +36,30 @@ Page({
     this.setData({ ready: true })
   },
 
+  onShow() {
+    applyAppearance(this, false)
+  },
+
   // 账号输入
   onAccountInput(e) {
-    this.setData({ account: e.detail.value })
+    const patch = { account: e.detail.value }
+    if (this.data.errorField !== 'password') patch.errorField = ''
+    this.setData(patch)
   },
 
   // 密码输入
   onPasswordInput(e) {
-    this.setData({ password: e.detail.value })
+    const patch = { password: e.detail.value }
+    if (this.data.errorField !== 'account') patch.errorField = ''
+    this.setData(patch)
+  },
+
+  focusPassword() {
+    this.setData({ passwordFocused: true })
+  },
+
+  blurPassword() {
+    this.setData({ passwordFocused: false })
   },
 
   // 点击登录 / 键盘确认
@@ -50,28 +70,27 @@ Page({
     const password = (this.data.password || '').trim()
 
     if (!account) {
-      wx.showToast({ title: '请输入账号', icon: 'none' })
+      this.setData({ errorField: 'account', errorMessage: '请输入账号' })
       return
     }
     if (!password) {
-      wx.showToast({ title: '请输入密码', icon: 'none' })
+      this.setData({ errorField: 'password', errorMessage: '请输入密码' })
       return
     }
 
     // 本地比对(明文比较, 不做哈希: 本项目不含敏感数据)
     if (account !== ACCOUNT || password !== PASSWORD) {
-      wx.showToast({ title: '账号或密码不正确', icon: 'none' })
+      this.setData({ errorField: 'form', errorMessage: '账号或密码不正确，请重新输入。' })
       return
     }
 
-    this.setData({ submitting: true })
+    this.setData({ submitting: true, errorField: '' })
     saveLogin()
-
-    // 清空输入, 避免返回本页时残留
-    this.setData({ account: '', password: '' })
 
     wx.switchTab({
       url: '/pages/home/home',
+      success: () => this.setData({ account: '', password: '' }),
+      fail: () => this.setData({ errorField: 'form', errorMessage: '暂时无法进入首页，请重试。' }),
       complete: () => {
         this.setData({ submitting: false })
       }

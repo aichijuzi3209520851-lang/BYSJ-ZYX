@@ -1,71 +1,53 @@
-<!-- 首页 -->
-<view class="page-bg" aria-hidden="true">
-  <image class="page-bg-photo" src="/images/bg-home.jpg" mode="aspectFill" />
-  <view class="page-bg-scrim"></view>
-  <view class="page-bg-glow"></view>
-</view>
+<view class="container home theme-{{appearance || 'light'}}">
+  <view class="photo-hero home-hero">
+    <image class="hero-image" src="/images/background-home.jpg" mode="aspectFill" aria-hidden="true" />
+    <view class="hero-shade"></view>
+    <view class="hero-copy">
+      <text class="hero-title">智能温室</text>
+    </view>
+  </view>
 
-<view class="container home">
-
-  <!-- 封面: 温室实拍轮播, 文字压在下沿暗区 -->
-  <view class="hero">
-    <swiper class="hero-swiper" autoplay="{{true}}" interval="5000" duration="450"
-      circular="{{true}}" bindchange="onSlideChange">
-      <swiper-item wx:for="{{slides}}" wx:key="id">
-        <image class="hero-bg" src="{{item.src}}" mode="aspectFill" />
-        <view class="hero-scrim"></view>
-      </swiper-item>
-    </swiper>
-
-    <!-- pointer-events: none 让触摸穿透到下层 swiper, 恢复手动滑动 -->
-    <view class="hero-body">
-      <view class="hero-copy">
-        <text class="hero-title">智能温室</text>
-        <text class="hero-sub">STM32 + MQTT 环境监测</text>
+  <view class="entry-group">
+    <view class="card entry entry--primary" hover-class="entry--pressed" bindtap="goToSensor" role="button">
+      <view class="entry-top">
+        <view class="entry-icon-wrap"><image class="entry-icon" src="/ICON/温度.png" mode="aspectFit" aria-hidden="true" /></view>
+        <view class="entry-arrow" aria-hidden="true"></view>
       </view>
-      <view class="hero-dots">
-        <view wx:for="{{slides}}" wx:key="id"
-          class="hero-dot-ind {{currentSlide === index ? 'hero-dot-ind--on' : ''}}"></view>
+      <view class="entry-text">
+        <text class="section-title">查看环境</text>
+        <text class="caption">实时读数与报警</text>
+      </view>
+    </view>
+    <view class="card entry" hover-class="entry--pressed" bindtap="goToActuator" role="button">
+      <view class="entry-top">
+        <view class="entry-icon-wrap"><image class="entry-icon" src="/ICON/风扇-关状态.png" mode="aspectFit" aria-hidden="true" /></view>
+        <view class="entry-arrow" aria-hidden="true"></view>
+      </view>
+      <view class="entry-text">
+        <text class="section-title">控制设备</text>
+        <text class="caption">天窗、风扇与联动</text>
       </view>
     </view>
   </view>
 
-  <!-- 双入口: 环境数据 / 设备控制 -->
-  <view class="entry-grid">
-    <view class="entry entry--data" hover-class="entry--hover" bindtap="goToSensor">
-      <view class="entry-icon-wrap">
-        <image class="entry-icon" src="/ICON/温度.png" mode="aspectFit" />
-      </view>
-      <view class="entry-copy">
-        <text class="entry-title">环境数据</text>
-        <text class="entry-meta">实时监测</text>
-      </view>
+  <view class="card appearance-row">
+    <view class="entry-text">
+      <text class="label">界面主题</text>
+      <text class="caption">{{appearance === 'dark' ? '当前为深色' : '当前为浅色'}}</text>
     </view>
-
-    <view class="entry entry--control" hover-class="entry--hover" bindtap="goToActuator">
-      <view class="entry-icon-wrap">
-        <image class="entry-icon" src="/ICON/风扇-开状态.png" mode="aspectFit" />
-      </view>
-      <view class="entry-copy">
-        <text class="entry-title">设备控制</text>
-        <text class="entry-meta">天窗 · 风扇</text>
-      </view>
-    </view>
+    <button class="button appearance-button" hover-class="button--pressed" bindtap="onAppearanceTap">
+      {{appearance === 'dark' ? '切换浅色' : '切换深色'}}
+    </button>
   </view>
 
-  <!-- 开发者署名: 置于双入口下方, 不抢功能入口 -->
-  <view class="author">
-    <image class="author-avatar" src="/ICON/周颖暄.jpg" mode="aspectFill" />
-    <view class="author-body">
-      <text class="author-name">周颖暄</text>
-      <text class="author-role">毕业设计 · 物联网方向</text>
+  <view class="home-footer">
+    <view class="author">
+      <image class="author-avatar" src="/ICON/周颖暄.jpg" mode="aspectFill" aria-hidden="true" />
+      <view class="author-text">
+        <text class="label">周颖暄</text>
+        <text class="caption">毕业设计</text>
+      </view>
     </view>
-    <text class="author-tag">作者</text>
+    <button class="button logout" hover-class="button--pressed" bindtap="onLogout">退出登录</button>
   </view>
-
-  <!-- 退出登录: 低调文字入口, 不抢双入口的视觉重心 -->
-  <view class="logout-row" hover-class="logout-row--hover" bindtap="onLogout">
-    <text class="logout-text">退出登录</text>
-  </view>
-
 </view>

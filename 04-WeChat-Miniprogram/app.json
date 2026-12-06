@@ -7,35 +7,35 @@
   ],
   "window": {
     "navigationBarTextStyle": "black",
-    "navigationBarTitleText": "智能温室大棚监测",
-    "navigationBarBackgroundColor": "#F2F7F4",
-    "backgroundColor": "#F2F7F4",
+    "navigationBarTitleText": "智能温室",
+    "navigationBarBackgroundColor": "#F4F3E9",
+    "backgroundColor": "#F4F3E9",
     "backgroundTextStyle": "dark",
     "enablePullDownRefresh": false
   },
   "tabBar": {
-    "color": "#5C7167",
-    "selectedColor": "#14875C",
-    "backgroundColor": "#FFFFFF",
+    "color": "#4D6251",
+    "selectedColor": "#245441",
+    "backgroundColor": "#FFFDF7",
     "borderStyle": "white",
     "list": [
       {
         "pagePath": "pages/home/home",
         "text": "首页",
-        "iconPath": "images/首页-未选择状态.png",
-        "selectedIconPath": "images/首页-选中状态.png"
+        "iconPath": "images/tab-home-light-off.png",
+        "selectedIconPath": "images/tab-home-light-on.png"
       },
       {
         "pagePath": "pages/sensor/sensor",
-        "text": "传感器",
-        "iconPath": "images/传感器-未选中状态.png",
-        "selectedIconPath": "images/传感器-选中状态.png"
+        "text": "环境监测",
+        "iconPath": "images/tab-monitor-light-off.png",
+        "selectedIconPath": "images/tab-monitor-light-on.png"
       },
       {
         "pagePath": "pages/actuator/actuator",
-        "text": "执行器",
-        "iconPath": "images/执行器-未选中状态.png",
-        "selectedIconPath": "images/执行器-选中状态.png"
+        "text": "设备控制",
+        "iconPath": "images/tab-control-light-off.png",
+        "selectedIconPath": "images/tab-control-light-on.png"
       }
     ]
   },
