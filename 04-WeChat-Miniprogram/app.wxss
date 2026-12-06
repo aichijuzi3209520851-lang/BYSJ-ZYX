@@ -1,255 +1,191 @@
-/**
- * 智能温室大棚监测 · 全局设计规范
- *
- * 设计阅读: 清新植物系 + 液态玻璃主题。
- * 玻璃方法论来自 My-Skills/UI/LCW-UI-YTBL 五层光学模型(环境光/画布亮度/
- * 白雾/厚度链/blur 增强), 参数为其实证拐点值, 详见 styles/liquid-glass.wxss。
- *
- * 视觉参数: 画布 = 温室实拍(降饱和) + 绿白纱罩抬升 + 莫兰迪光斑;
- * 卡片 = 玻璃(fill 0.10 + blur 22px), 浮层 strong 档(0.88)。
- * 色彩锁: 单一强调色 清新翡翠绿 #14875C; 墨色禁纯黑。
- * 形状锁: 卡片 28rpx / 内层 20rpx / 小控件 16rpx / 按钮与徽章胶囊 999rpx。
- * 禁止: emoji 图标、纯黑、紫蓝渐变、霓虹发光、三列等宽卡片、糖果彩虹光斑。
- */
-
-@import "./styles/liquid-glass.wxss";
-
-/* ---------- 设计令牌 ---------- */
 page {
-  /* 画布与表面(作为玻璃的恒等降级底色, P23) */
-  --bg-canvas: #F2F7F4;        /* 页面画布: 清透薄荷白 */
-  --bg-surface: #FFFFFF;       /* 卡片表面 */
-  --bg-wash: #E1F3E9;          /* 强调色浅底 */
-  --bg-subtle: #EAF1EC;        /* 中性分段底 */
-
-  /* 墨色(禁止纯黑); 三级墨色全部实测 >=4.5:1(WCAG AA), 详见下方注释
-   * 画布 #F2F7F4 上: #11251C = 13.0:1 / #3D5348 = 7.3:1 / #4A5E54 = 6.2:1
-   * 玻璃卡片上(叠加 --lg-fill 后最暗底 ≈ 亮度 0.65):
-   *   #11251C ≈ 10.7:1 / #3D5348 ≈ 5.5:1 / #4A5E54 ≈ 4.8:1
-   * 旧 secondary #5C7167 亮度 0.150, 即使底是纯白也只有 5.0:1, 压在任何照片/玻璃上
-   * 只剩 1.2~3.5:1 —— 这正是用户说"费力才看清"的根因, 故整体压深两档 */
-  --ink-primary: #11251C;      /* 主文字: 深绿炭黑 */
-  --ink-secondary: #3D5348;    /* 次级文字 */
-  --ink-tertiary: #4A5E54;     /* 辅助文字(已压深保证 AA) */
-
-  /* 描边与分隔 */
-  --border-hair: rgba(17, 37, 28, 0.10);
-
-  /* 唯一强调色 */
-  --accent: #14875C;           /* 清新翡翠绿: CTA / 激活 / 聚焦 */
-  --accent-pressed: #0E6B47;
-  --accent-soft: rgba(20, 135, 92, 0.10);
-  --accent-line: rgba(20, 135, 92, 0.30);
-  /* 强调色当"文字色"时压深一档: #14875C 在奶白画布上只有 4.17:1(低于 AA 4.5),
-   * 填充/描边继续用 --accent 保品牌不变, 只有 color 用它 —— 5.26:1 已达标 */
-  --accent-ink: #117550;
-
-  /* 语义色(仅用于状态, 不参与装饰) */
-  --alarm: #B9473D;
-  --alarm-ink: #98332A;       /* 报警文字压浅玻璃时使用, 约 4.9:1 */
-  --alarm-wash: #FBEDEA;
-  --alarm-line: rgba(185, 71, 61, 0.30);
-  --amber: #B5852C;
-  --info: #4E8FB5;
-
-  /* 圆角尺 */
-  --radius-card: 28rpx;
-  --radius-inner: 20rpx;
-  --radius-sm: 16rpx;
-  --radius-pill: 999rpx;
-
-  /* ===== 液态玻璃派生令牌(字面值, 参数见 LCW-UI-YTBL parameters.md) ===== */
-  /* blur 半径只认 px, 禁 rpx(雷点 P4) */
-  --lg-blur: blur(22px) saturate(150%) brightness(1.04);
-  /* 白雾 fill 0.10 → 0.50: 照片卡上实测次级墨色只有 1.1~3.5:1, 属"费力才看清"。
-   * 按 WCAG 反推: 墨色 #4A5E54(亮度0.101) 要达 4.5:1 需底亮度 >=0.630,
-   * 而 0.10 档的底只有 0.433(→3.20:1)。实测 0.50 档底亮度 0.651 → 4.64:1 达标,
-   * 且仍能透出照片冷暖(不是实色), 玻璃质感保留。 */
-  --lg-fill: rgba(255, 255, 255, 0.50);            /* 页面卡片 regular 档 */
-  --lg-fill-strong: rgba(255, 255, 255, 0.88);     /* 浮层 strong 档(P19) */
-  --lg-rim-width: 1.5rpx;                         /* 切面亮线 */
-  --lg-rim-outline: rgba(255, 255, 255, 0.95);
-  --lg-rim-top: rgba(255, 255, 255, 0.62);        /* 顶部受光(P13: α<1) */
-  --lg-inner-shade: rgba(30, 41, 70, 0.09);       /* 内收暗面 */
-  --lg-edge-dark: rgba(30, 41, 70, 0.10);         /* 暗描边 */
-  --lg-outer: 0 4rpx 12rpx -8rpx rgba(30, 41, 70, 0.12); /* 外落影只留接触感(P9) */
-  --lg-specular: linear-gradient(135deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0) 9%);
-  --lg-refract: radial-gradient(120% 70% at 6% 0%, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 42%);
-
-  background-color: var(--bg-canvas);
-  color: var(--ink-primary);
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', sans-serif;
+  --canvas: #f4f3e9;
+  --surface: #fffdf7;
+  --sage: #e6eddd;
+  --line: #d8dfcf;
+  --ink: #172e24;
+  --muted: #4d6251;
+  --green: #245441;
+  --green-pressed: #183b2f;
+  --amber: #775018;
+  --amber-wash: #f5ecd7;
+  --red: #92362f;
+  --red-wash: #f8e9e4;
+  --red-line: #ddaba2;
+  --button-disabled: #edf0e9;
+  --button-disabled-text: #556457;
+  --button-primary-text: #fffef9;
+  --highlight: #d5e1d0;
+  --selected-line: #809682;
+  --icon-backing: #e6eddd;
+  --photo-base: #14362a;
+  --photo-ink: #fffef7;
+  --photo-muted: #e1efd9;
+  --lift: 0 12rpx 32rpx rgba(30, 51, 34, 0.09);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 30rpx;
-  line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-}
-
-/* ---------- 页面环境光层(五层模型第①②层) ----------
- * 结构: 温室实拍(降饱和) → 绿白纱罩(抬升画布亮度, 承载深色文字)
- *       → 莫兰迪光斑(锐边圆盘: 卡外锐利 / 卡内被 blur 糊开 = 玻璃证据, P1/P2)
- * 三页共用同一套样式, 仅照片 src 不同 */
-.page-bg {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 0;
-  overflow: hidden;
-  background-color: var(--bg-canvas);
-}
-
-.page-bg-photo {
-  width: 100%;
-  height: 100%;
-  filter: saturate(0.78) brightness(1.12);
-}
-
-.page-bg-scrim {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(180deg,
-    rgba(242, 248, 244, 0.60) 0%,
-    rgba(239, 247, 242, 0.68) 40%,
-    rgba(231, 242, 236, 0.76) 100%);
-}
-
-/* 光斑层: 半径 22~40% + 55% 快收尾形成可见球边(P2), 部分跨卡片带 */
-.page-bg-glow {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-image:
-    radial-gradient(34% 20% at 4% 6%, rgba(154, 188, 140, 0.50) 0%, rgba(154, 188, 140, 0.39) 55%, rgba(154, 188, 140, 0) 100%),
-    radial-gradient(28% 17% at 98% 30%, rgba(246, 158, 96, 0.38) 0%, rgba(246, 158, 96, 0.30) 55%, rgba(246, 158, 96, 0) 100%),
-    radial-gradient(30% 18% at 10% 92%, rgba(116, 142, 216, 0.34) 0%, rgba(116, 142, 216, 0.27) 55%, rgba(116, 142, 216, 0) 100%),
-    radial-gradient(24% 14% at 88% 78%, rgba(96, 168, 214, 0.28) 0%, rgba(96, 168, 214, 0.22) 55%, rgba(96, 168, 214, 0) 100%),
-    radial-gradient(2.6% 1.2% at 22% 18%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.72) 58%, rgba(255, 255, 255, 0) 100%),
-    radial-gradient(2.2% 1.0% at 64% 8%, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.69) 58%, rgba(255, 255, 255, 0) 100%),
-    radial-gradient(3.0% 1.4% at 42% 66%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.66) 58%, rgba(255, 255, 255, 0) 100%);
+  line-height: 1.45;
 }
 
 .container {
-  position: relative;
-  z-index: 1;
   min-height: 100vh;
+  padding: 26rpx 32rpx calc(36rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  padding: 24rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+  background: var(--canvas);
+  color: var(--ink);
 }
-
-/* ---------- 通用卡片(实体底由玻璃接管层覆盖, 此处保留恒等降级) ---------- */
+.theme-dark {
+  --canvas: #111f18;
+  --surface: #1b2c22;
+  --sage: #2a4133;
+  --line: #3d5344;
+  --ink: #eff5e9;
+  --muted: #bfcebf;
+  --green: #bddea9;
+  --green-pressed: #a4c69a;
+  --amber: #ebcc8d;
+  --amber-wash: #493b24;
+  --red: #ffb8ae;
+  --red-wash: #49302d;
+  --red-line: #94645b;
+  --button-disabled: #26362d;
+  --button-disabled-text: #a1b3a4;
+  --button-primary-text: #182a1d;
+  --highlight: #385343;
+  --selected-line: #74927c;
+  --icon-backing: #aebcaf;
+  --lift: 0 12rpx 32rpx rgba(5, 13, 9, 0.24);
+}
+.section-title, .caption, .label { display: block; }
+.section-title { font-size: 32rpx; line-height: 1.3; font-weight: 700; }
+.caption { color: var(--muted); font-size: 28rpx; }
+.label { font-size: 28rpx; font-weight: 600; }
+.photo-hero {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  isolation: isolate;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--photo-base);
+  color: var(--photo-ink);
+}
+.hero-image, .hero-shade { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero-shade { background: linear-gradient(90deg, rgba(9, 27, 20, 0.93), rgba(9, 27, 20, 0.58) 48%, rgba(9, 27, 20, 0.08) 86%); }
+.hero-copy { position: relative; padding: 30rpx 34rpx; }
+.hero-title { display: block; font-size: 58rpx; font-weight: 700; line-height: 1.15; letter-spacing: 1rpx; }
+.hero-caption { display: block; color: var(--photo-muted); margin-top: 10rpx; font-size: 27rpx; }
+.photo-hero--operations { min-height: 286rpx; align-items: center; border-radius: 32rpx; }
+.photo-hero--operations .hero-title { font-size: 51rpx; }
 .card {
-  background-color: var(--bg-surface);
-  border-radius: var(--radius-card);
-  border: 1rpx solid var(--border-hair);
+  background: var(--surface);
+  border: 1rpx solid var(--line);
+  border-radius: 24rpx;
   box-sizing: border-box;
 }
-
-/* ---------- 通用文字层级 ---------- */
-.t-title {
-  font-size: 42rpx;
-  font-weight: 600;
-  letter-spacing: 0.5rpx;
-  color: var(--ink-primary);
-}
-
-.t-sub {
-  font-size: 26rpx;
-  color: var(--ink-secondary);
-}
-
-.t-caption {
-  font-size: 26rpx;
-  color: var(--ink-tertiary);
-}
-
-/* ---------- 页面标题(单行, 极简) ---------- */
-.page-heading {
+button.button {
   display: flex;
-  flex-direction: column;
-  margin: 0 4rpx 18rpx;
-}
-
-.page-heading-title {
-  font-size: 44rpx;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 88rpx;
+  max-width: 100%;
+  width: auto;
+  margin: 0;
+  padding: 12rpx 24rpx;
+  border: 1rpx solid var(--line);
+  border-radius: 16rpx;
+  background: var(--surface);
+  color: var(--green);
+  font-size: 29rpx;
+  line-height: 1.25;
   font-weight: 600;
-  letter-spacing: -0.5rpx;
-  line-height: 1.3;
-  color: var(--ink-primary);
 }
-
-.page-heading-sub {
-  margin-top: 4rpx;
-  font-size: 26rpx;
-  letter-spacing: 0.5rpx;
-  color: var(--ink-secondary);
+.button::after { border: 0; }
+button.button--primary {
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--button-primary-text);
 }
-
-/* ---------- 通用按钮(胶囊形, 触控目标 ≥ 88rpx, 按压位移反馈) ---------- */
-.btn-primary {
+button.button--pressed { background: var(--sage); }
+.button--primary.button--pressed { background: var(--green-pressed); }
+.button.button[disabled] {
+  background: var(--button-disabled);
+  color: var(--button-disabled-text);
+  border-color: var(--line);
+}
+.field { margin-bottom: 24rpx; }
+.field-input {
+  box-sizing: border-box;
+  height: 92rpx;
+  width: 100%;
+  margin-top: 8rpx;
+  padding: 0 20rpx;
+  border: 1rpx solid var(--line);
+  border-radius: 14rpx;
+  background: var(--canvas);
+  font-size: 30rpx;
+}
+.field-placeholder { color: var(--muted); font-size: 28rpx; }
+.field-error { display: block; margin-top: 8rpx; color: var(--red); font-size: 28rpx; }
+.connection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 174rpx;
+  align-items: center;
+  gap: 16rpx;
+  padding: 18rpx 22rpx;
+  margin: 16rpx 0 24rpx;
+}
+.connection--paired { grid-template-columns: minmax(0, 1fr); }
+.connection-state, .connection-actions, .sheet-head, .sheet-actions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  min-height: 88rpx;
-  padding: 0 40rpx;
-  background-color: var(--accent);
-  color: #FFFFFF;
-  font-size: 32rpx;
-  font-weight: 600;
-  border-radius: var(--radius-pill);
-  border: none;
-  transition: transform 0.12s ease, background-color 0.12s ease;
 }
-
-.btn-primary::after {
-  border: none;
-}
-
-.btn-primary:active {
-  background-color: var(--accent-pressed);
-  transform: translateY(2rpx);
-}
-
-.btn-ghost {
+.sheet-head { justify-content: space-between; }
+.connection-state { gap: 12rpx; }
+.connection .section-title { font-size: 30rpx; }
+.connection-dot { width: 15rpx; height: 15rpx; flex: none; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 5rpx var(--amber-wash); }
+.connection-dot--on { background: var(--green); box-shadow: 0 0 0 5rpx var(--sage); }
+.connection .caption { margin-top: 6rpx; }
+.connection-actions { gap: 12rpx; }
+.connection-actions button.button { flex: 1; min-width: 0; width: 0; padding-inline: 10rpx; }
+.sheet-mask {
+  position: fixed;
+  z-index: 5;
+  inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-end;
+  background: rgba(13, 29, 21, 0.57);
+}
+.sheet-backdrop { position: absolute; inset: 0; }
+.sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 85vh;
+  padding: 20rpx 32rpx calc(24rpx + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  background: var(--surface);
+  border-radius: 34rpx 34rpx 0 0;
+}
+.sheet-head { margin-bottom: 12rpx; padding-left: 2rpx; }
+.sheet-head .button { width: 144rpx; padding: 10rpx; }
+.sheet .field .caption { margin-top: 6rpx; }
+.sheet-actions { gap: 16rpx; margin-top: 24rpx; }
+.sheet-actions .button { flex: 1; min-width: 0; width: 0; }
+.history { border-top: 1rpx solid var(--line); padding-top: 16rpx; }
+.history-row { display: flex; gap: 12rpx; align-items: center; margin-top: 8rpx; }
+.history-row .history-info {
+  flex: 1;
+  min-width: 0;
   min-height: 88rpx;
-  padding: 0 40rpx;
-  background-color: rgba(255, 255, 255, 0.55);
-  color: var(--accent-ink);
-  font-size: 32rpx;
-  font-weight: 500;
-  border-radius: var(--radius-pill);
-  border: 1rpx solid var(--accent-line);
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  box-sizing: border-box;
+  padding: 10rpx 12rpx;
+  overflow-wrap: anywhere;
 }
-
-.btn-ghost::after {
-  border: none;
-}
-
-.btn-ghost:active {
-  background-color: var(--bg-wash);
-  transform: translateY(2rpx);
-}
-
-/* ---------- 呼吸点(仅用于真实连接状态, 只做透明度动效) ---------- */
-.pulse-dot {
-  width: 14rpx;
-  height: 14rpx;
-  border-radius: 50%;
-  background-color: var(--accent);
-  animation: dot-breathe 2.4s ease-in-out infinite;
-}
-
-@keyframes dot-breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+@media (max-width: 340px) {
+  .container, .sheet { padding-left: 24rpx; padding-right: 24rpx; }
+  button.button { min-height: 44px; }
 }

@@ -1,7 +1,7 @@
 {
   "usingComponents": {},
-  "navigationBarTitleText": "登入",
-  "navigationBarBackgroundColor": "#0C2419",
+  "navigationBarTitleText": "登录",
+  "navigationBarBackgroundColor": "#14362A",
   "navigationBarTextStyle": "white",
-  "backgroundColor": "#0C2419"
+  "backgroundColor": "#F4F3E9"
 }

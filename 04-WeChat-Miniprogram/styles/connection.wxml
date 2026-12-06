@@ -1,0 +1,69 @@
+<template name="connection">
+  <view class="card connection {{!mqttConnected && !connecting && hasSavedConfig ? 'connection--paired' : ''}}">
+    <view class="connection-copy">
+      <view class="connection-state">
+        <view class="connection-dot {{mqttConnected ? 'connection-dot--on' : ''}}" aria-hidden="true"></view>
+        <text class="section-title">{{connecting ? '正在连接' : (mqttConnected ? '服务器已连接' : '服务器未连接')}}</text>
+      </view>
+      <text wx:if="{{connectionFailed}}" class="field-error">连接失败，请检查服务器地址和网络后重试。</text>
+      <text wx:if="{{connectionDetail}}" class="caption">{{connectionDetail}}</text>
+    </view>
+    <view class="connection-actions">
+      <button wx:if="{{!mqttConnected && !connecting && hasSavedConfig}}" class="button"
+        hover-class="button--pressed" bindtap="showMqttConfig">连接设置</button>
+      <button class="button {{mqttConnected ? '' : 'button--primary'}}" hover-class="button--pressed"
+        disabled="{{connecting}}" bindtap="onConnBtnTap">
+        {{connecting ? '正在连接…' : (mqttConnected ? '断开连接' : (hasSavedConfig ? '重新连接' : '设置连接'))}}
+      </button>
+    </view>
+  </view>
+</template>
+
+<template name="connectionSettings">
+  <view wx:if="{{showConfig}}" class="sheet-mask">
+    <view class="sheet-backdrop" catchtap="hideConfig" catchtouchmove="stopPropagation"></view>
+    <view class="sheet">
+      <view class="sheet-head">
+        <text class="section-title">连接设置</text>
+        <button class="button" hover-class="button--pressed" bindtap="hideConfig">关闭</button>
+      </view>
+      <view class="field">
+        <text class="label">服务器地址</text>
+        <input class="field-input" type="text" placeholder="例如 192.168.1.10" aria-label="服务器地址"
+          placeholder-class="field-placeholder" value="{{draft.host}}" cursor-spacing="20" data-field="host" bindinput="onConfigInput" />
+        <text class="field-error" wx:if="{{configError.field === 'host'}}">{{configError.message}}</text>
+        <text wx:else class="caption">{{hostHint || '填写运行 EMQX 的电脑在当前局域网的 IP 地址。'}}</text>
+      </view>
+      <view class="field">
+        <text class="label">WebSocket 端口</text>
+        <input class="field-input" type="number" placeholder="默认 8083" aria-label="WebSocket 端口"
+          placeholder-class="field-placeholder" value="{{draft.port}}" cursor-spacing="20" data-field="port" bindinput="onConfigInput" />
+        <text class="field-error" wx:if="{{configError.field === 'port'}}">{{configError.message}}</text>
+      </view>
+      <view class="field">
+        <text class="label">数据订阅主题</text>
+        <input class="field-input" type="text" placeholder="例如 {{dataTopicDefault}}" aria-label="数据订阅主题"
+          placeholder-class="field-placeholder" value="{{draft.topic}}" cursor-spacing="20" data-field="topic" bindinput="onConfigInput" />
+        <text class="field-error" wx:if="{{configError.field === 'topic'}}">{{configError.message}}</text>
+        <text wx:else class="caption">与上位机发布主题一致。green/control 用于发送指令。</text>
+      </view>
+      <view class="history" wx:if="{{history.length}}">
+        <text class="label">连接历史</text>
+        <view class="history-row" wx:for="{{history}}" wx:key="key">
+          <view class="history-info" hover-class="button--pressed" bindtap="onHistoryTap" data-index="{{index}}"
+            role="button" aria-label="填入 {{item.host}} 的连接配置">
+            <text class="label">{{item.topic}}</text>
+            <text class="caption">{{item.host}}:{{item.port}}</text>
+          </view>
+          <button class="button" hover-class="button--pressed" bindtap="onHistoryRemove" data-index="{{index}}"
+            aria-label="移除 {{item.host}} 的连接历史">移除</button>
+        </view>
+      </view>
+      <text class="field-error" wx:if="{{configError.field === 'form'}}">{{configError.message}}</text>
+      <view class="sheet-actions">
+        <button class="button" hover-class="button--pressed" bindtap="hideConfig">取消</button>
+        <button class="button button--primary" hover-class="button--pressed" bindtap="saveConfigAndConnect">保存并连接</button>
+      </view>
+    </view>
+  </view>
+</template>

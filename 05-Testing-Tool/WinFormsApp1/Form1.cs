@@ -412,11 +412,11 @@ namespace IotLinkLab
             _btnHelp = new RoundedButton
             {
                 Text = "?", FillColor = Theme.TextSecondary, TextColor = Theme.TextSecondary, Outline = true,
+                AccessibleName = "快捷键帮助",
                 Radius = 14, Anchor = AnchorStyles.None,
                 Size = new Size(UiFit.S(28), UiFit.S(28)), Margin = new Padding(0)
             };
-            _formTips.SetToolTip(_btnHelp,
-                "快捷键\nF1/F2/F3 切换页面\nF4 发一帧\nF5 连接 / F6 断开\nF7 查看日志 / F8 导出数据\nF9 连接设置 / F10 运行日志\nF11 最大化");
+            _formTips.SetToolTip(_btnHelp, "打开快捷键帮助");
 
             actions.Controls.Add(_chip, 0, 0);
             actions.Controls.Add(_btnConnect, 1, 0);
@@ -1331,6 +1331,9 @@ namespace IotLinkLab
             };
             _btnSettings.Click += (s, e) => ToggleSettings();
             _btnLog.Click += (s, e) => SetLogExpanded(!_logExpanded, applyLayout: true);
+            _btnHelp.Click += (s, e) => MessageBox.Show(this,
+                "F1、F2、F3　切换页面\nF4　发一帧\nF5　连接 / F6　断开\nF7　查看日志 / F8　导出数据\nF9　连接设置 / F10　展开或收起运行日志\nF11　切换最大化",
+                "快捷键帮助", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
             _link.StateChanged += (state, detail) => SafeInvoke(() =>
             {

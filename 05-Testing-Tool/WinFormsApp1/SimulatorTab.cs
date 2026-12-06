@@ -23,6 +23,9 @@ namespace IotLinkLab
         private CheckBox _chkSerial = null!;
         private ComboBox _comPort = null!, _comBaud = null!;
         private SerialPort? _serial;
+        private Task _serialWork = Task.CompletedTask;
+        private bool _serialWritePending;
+        private bool _serialReady;
         private Label _stateServo = null!, _stateMotor = null!, _stateMode = null!;   // 模拟设备实时状态
         private PictureBox _icoServo = null!, _icoMotor = null!;                      // 状态条图标(22×22), 模式用文字徽章
         private ToolTip _tips = null!;                                                // 说明性长句的唯一去处
@@ -37,6 +40,7 @@ namespace IotLinkLab
 
         private System.Windows.Forms.Timer _timer = null!;
         private readonly Random _rnd = new();
+        private double _trendPhase;
         private bool _uiBuilt;                                                        // BuildUi 完成后才允许按 DPI 复测宽度
         private bool _densityApplying;
         private bool? _tight;   // 高度档位快照: 只有真跨断点才重写 RowStyle/Padding (null = 尚未布局过)
@@ -105,7 +109,7 @@ namespace IotLinkLab
             {
                 if (_chkSerial == null || !_chkSerial.Checked) return "未启用";
                 string port = _comPort?.SelectedItem as string ?? "未选端口";
-                return $"{port}@{_comBaud?.Text ?? "9600"}";
+                return _serialReady ? $"{port}@{_comBaud.Text}" : $"{port} 等待发送";
             }
         }
 
@@ -113,7 +117,7 @@ namespace IotLinkLab
         {
             BuildUi();
             _timer = new System.Windows.Forms.Timer { Interval = 1500 };
-            _timer.Tick += (s, e) => EmitFrame("定时");
+            _timer.Tick += (s, e) => EmitFrame("定时", timed: true);
             _sceneCombo.SelectedIndex = 0;
             ApplyScene(0);
             RefreshComPorts();
@@ -295,11 +299,11 @@ namespace IotLinkLab
 
             _chkJitter = new CheckBox
             {
-                Text = "数值抖动", AutoSize = true, Font = Theme.Body(), ForeColor = Theme.TextPrimary,
+                Text = "随机波动", AutoSize = true, Font = Theme.Body(), ForeColor = Theme.TextPrimary,
                 BackColor = Color.Transparent, Checked = false, Anchor = AnchorStyles.None,
                 Margin = new Padding(0, 0, UiFit.S(Theme.GapSm), 0)
             };
-            _tips.SetToolTip(_chkJitter, "勾选后每帧在基础值上叠加 ±抖动幅度 的随机波动,模拟真实传感器读数。");
+            _tips.SetToolTip(_chkJitter, "定时发送时，温度、湿度、土壤湿度和光照在设定幅度内平缓波动。手动发一帧使用输入值。");
 
             _numJitter = new NumericUpDown
             {
@@ -359,7 +363,7 @@ namespace IotLinkLab
                 BackColor = Color.Transparent, Anchor = AnchorStyles.None,
                 Margin = new Padding(0, 0, 0, UiFit.S(Theme.GapSm))
             };
-            _tips.SetToolTip(_chkSerial, "除 MQTT 发布外,把同一份帧文本写入所选串口(配合虚拟串口对,可让真实上位机走完整链路)。");
+            _tips.SetToolTip(_chkSerial, "发送时也把帧写入串口。用虚拟串口对联调时，两端须选互通的不同端口。");
 
             _comPort = new ComboBox
             {
@@ -385,10 +389,11 @@ namespace IotLinkLab
                 _comBaud.Enabled = _chkSerial.Checked;
                 _comPortShell.Enabled = _chkSerial.Checked;
                 _comBaudShell.Enabled = _chkSerial.Checked;
+                if (!_chkSerial.Checked) ReleaseSerial();
                 NotifySerialState();
             };
-            _comPort.SelectedIndexChanged += (s, e) => NotifySerialState();
-            _comBaud.SelectedIndexChanged += (s, e) => NotifySerialState();
+            _comPort.SelectedIndexChanged += (s, e) => { ReleaseSerial(); NotifySerialState(); };
+            _comBaud.SelectedIndexChanged += (s, e) => { ReleaseSerial(); NotifySerialState(); };
 
             serialPanel.Controls.Add(MakeTitle("串口输出", first: true), 0, 0);
             serialPanel.Controls.Add(_chkSerial, 0, 1);
@@ -725,23 +730,22 @@ namespace IotLinkLab
             _numSoil.Value = sc.Soil;
             _numLight.Value = sc.Light;
             _numRaw.Value = 2080;
+            _chkJitter.Checked = index == 0;
             UpdatePreviews();
         }
 
-        private double Jitter(double baseV, decimal amp)
-        {
-            if (!_chkJitter.Checked || amp <= 0) return baseV;
-            double a = (double)amp;
-            return Math.Round(baseV + (_rnd.NextDouble() * 2 - 1) * a, 1);
-        }
-
-        private (string frame, FrameData fd) BuildFrame()
+        private (string frame, FrameData fd) BuildFrame(bool timed = false)
         {
             bool dht11Fail = _sceneCombo.SelectedIndex == FrameCodec.Scenes.Length - 1;
-            double temp = Clamp(Jitter((double)_numTemp.Value, _numJitter.Value), -50, 100);
-            double hum = Clamp(Jitter((double)_numHumi.Value, _numJitter.Value), 0, 100);
-            int soil = (int)Clamp(_numSoil.Value + (_chkJitter.Checked ? (decimal)_rnd.Next(-(int)_numJitter.Value, (int)_numJitter.Value + 1) : 0), 0, 100);
-            int light = (int)Clamp(_numLight.Value, 0, 100);
+            double amplitude = timed && _chkJitter.Checked ? (double)_numJitter.Value : 0;
+            if (amplitude > 0)
+                _trendPhase = (_trendPhase + 0.14 + _rnd.NextDouble() * 0.16) % (4 * Math.PI);
+
+            // 光照先变，温度略滞后，空气湿度反向变化，土壤湿度变化较慢。
+            double temp = Math.Round(Clamp((double)_numTemp.Value + amplitude * Math.Sin(_trendPhase - 0.6), -50, 100), 1);
+            double hum = Math.Round(Clamp((double)_numHumi.Value - amplitude * Math.Sin(_trendPhase - 0.9), 0, 100), 1);
+            int soil = (int)Math.Round(Clamp((double)_numSoil.Value + amplitude * Math.Sin(_trendPhase / 2 - 1), 0, 100));
+            int light = (int)Math.Round(Clamp((double)_numLight.Value + amplitude * Math.Sin(_trendPhase), 0, 100));
             int raw = (int)_numRaw.Value;
 
             string servo = ServoState == "ON" ? "ON " : "OFF";   // 忠实还原固件 printf("ON ")
@@ -762,21 +766,20 @@ namespace IotLinkLab
         }
 
         private double Clamp(double v, double min, double max) => Math.Max(min, Math.Min(max, v));
-        private decimal Clamp(decimal v, decimal min, decimal max) => Math.Max(min, Math.Min(max, v));
 
         private string AirState() => _sceneCombo.SelectedIndex == 4 ? "bad" : "nice";
 
-        private void EmitFrame(string source)
+        private void EmitFrame(string source, bool timed = false)
         {
             try
             {
-                var (frame, fd) = BuildFrame();
+                var (frame, fd) = BuildFrame(timed);
                 string json = FrameCodec.ToJson(fd, DateTime.Now);
                 _framePreview.Text = frame + "\r\n";
                 _jsonPreview.Text = "── 解析字段 ──\r\n" + Describe(fd) + "\r\n\r\n── 发布 JSON (green/data 契约) ──\r\n" + json;
                 FrameProduced?.Invoke(frame, fd, json);
 
-                if (_chkSerial.Checked) WriteSerial(frame + "\r\n");
+                if (_chkSerial.Checked) _ = WriteSerialAsync(frame + "\r\n");
                 // 日志里写「完整帧文本」, 不要手挑字段。
                 // 以前这里只拼了 Temp/Soil/Air 三项, 而预览框是模板渲染出的全部字段
                 // (Temp Humi Soil Light Servo Motor Mode Air Warning), 于是同一帧在
@@ -803,6 +806,8 @@ namespace IotLinkLab
             if (_timer.Enabled)
             {
                 _timer.Stop();
+                ReleaseSerial();
+                NotifySerialState();
                 _btnStart.Text = "开始定时发送";
                 _btnStart.FillColor = Theme.Primary;
                 Log?.Invoke("定时发送已停止");
@@ -835,25 +840,83 @@ namespace IotLinkLab
             catch { }
         }
 
-        private void WriteSerial(string text)
+        private async Task WriteSerialAsync(string text)
         {
+            if (_serialWritePending || !_serialWork.IsCompleted) return;
+            if (_comPort.SelectedItem is not string port)
+            {
+                Log?.Invoke("请选择串口。MQTT 发送继续。");
+                _chkSerial.Checked = false;
+                return;
+            }
+
+            int baud = int.Parse(_comBaud.Text);
+            bool keepOpen = _timer.Enabled;
+            _serialWritePending = true;
+            var work = Task.Run(() =>
+            {
+                bool opened = false;
+                try
+                {
+                    if (_serial == null)
+                    {
+                        _serial = new SerialPort(port, baud) { WriteTimeout = 500 };
+                        _serial.Open();
+                        opened = true;
+                    }
+                    _serial.Write(text);
+                    return opened;
+                }
+                catch
+                {
+                    CloseSerial();
+                    throw;
+                }
+                finally
+                {
+                    if (!keepOpen) CloseSerial();
+                }
+            });
+            _serialWork = work;
             try
             {
-                if (_comPort.SelectedItem is not string port) { Log?.Invoke("串口未选择, 已跳过串口输出"); return; }
-                if (_serial == null || _serial.PortName != port || !_serial.IsOpen)
-                {
-                    _serial?.Dispose();
-                    _serial = new SerialPort(port, int.Parse(_comBaud.Text!)) { NewLine = "\r\n" };
-                    _serial.Open();
-                    Log?.Invoke($"串口已打开: {port}@{_comBaud.Text}");
-                    NotifySerialState();
-                }
-                _serial.Write(text);
+                bool opened = await work;
+                if (IsDisposed || !ReferenceEquals(_serialWork, work)) return;
+                _serialReady = keepOpen;
+                if (opened) Log?.Invoke(keepOpen
+                    ? $"串口已发送: {port}@{baud}"
+                    : $"串口已发送一帧并释放: {port}@{baud}");
+                NotifySerialState();
             }
             catch (Exception ex)
             {
-                Log?.Invoke("串口输出失败: " + ex.Message);
+                if (IsDisposed || !ReferenceEquals(_serialWork, work)) return;
+                string reason = ex switch
+                {
+                    UnauthorizedAccessException => "端口被占用或访问受限。使用虚拟串口对时，调试台与上位机须选不同端口。",
+                    TimeoutException => "写入超时。请检查串口设备和对端连接。",
+                    _ => ex.Message
+                };
+                _chkSerial.Checked = false;
+                Log?.Invoke($"串口 {port} 输出失败：{reason} 已关闭同步写串口，MQTT 发送继续。");
             }
+            finally
+            {
+                _serialWritePending = false;
+            }
+        }
+
+        private void ReleaseSerial()
+        {
+            _serialReady = false;
+            _serialWork = _serialWork.ContinueWith(_ => CloseSerial(), TaskScheduler.Default);
+        }
+
+        private void CloseSerial()
+        {
+            try { _serial?.Dispose(); }
+            catch (Exception) { /* 断开或拔出设备后仍需清除串口引用。 */ }
+            finally { _serial = null; }
         }
 
         /// <summary>固件模拟回显: 收到控制指令时更新状态(自动模式下设备指令被固件忽略)。</summary>
@@ -895,7 +958,7 @@ namespace IotLinkLab
         public void Shutdown()
         {
             _timer?.Stop();
-            try { _serial?.Close(); _serial?.Dispose(); } catch { }
+            ReleaseSerial();
         }
     }
 }

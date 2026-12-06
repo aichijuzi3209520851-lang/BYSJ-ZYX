@@ -163,12 +163,19 @@ function encodeRemainingLength(len) {
 
 /* ---------- 客户端工厂 ---------- */
 
+function decodeUtf8(bytes) {
+  let escaped = ''
+  for (const byte of bytes) escaped += '%' + byte.toString(16).padStart(2, '0')
+  return decodeURIComponent(escaped)
+}
+
 function createMqttClient(opts) {
   let socketTask = null
   let pingTimer = null
+  let handshakeTimer = null
   let packetIdSeq = 0
-  let connected = false      // 是否已收到 CONNACK
-  const pendingQos1 = {}     // QoS1发布待确认表: packetId → {topic,message,ts}, 收PUBACK后清除
+  let connected = false
+  const pendingSubscriptions = new Set()
 
   const log = (level, msg) => { if (opts.onLog) opts.onLog(level, msg) }
   const setState = (state, info) => { if (opts.onState) opts.onState(state, info || {}) }
@@ -211,19 +218,17 @@ function createMqttClient(opts) {
   }
 
   // PUBLISH: QoS0不保留 / QoS1需报文标识符并等PUBACK
-  // 注: 不实现DUP超时重发, 依赖WebSocket可靠传输+EMQX确认; 连接断开时pending自然作废
   function buildPublish(topic, message, qos) {
     const topicBytes = utf8Bytes(topic)
     const payloadBytes = utf8Bytes(String(message))
     const body = [topicBytes.length >> 8, topicBytes.length & 0xFF, ...topicBytes]
-    let packetId = null
     if (qos === 1) {
-      packetId = nextPacketId()
+      const packetId = nextPacketId()
       body.push(packetId >> 8, packetId & 0xFF)   // QoS1必须携带报文标识符
     }
     body.push(...payloadBytes)
     const headerByte = (qos === 1) ? 0x32 : 0x30  // 0x30=QoS0 PUBLISH, 0x32=QoS1
-    return { bytes: [headerByte, ...encodeRemainingLength(body.length), ...body], packetId }
+    return [headerByte, ...encodeRemainingLength(body.length), ...body]
   }
 
   function sendBytes(bytes) {
@@ -262,6 +267,7 @@ function createMqttClient(opts) {
 
     teardownSocket()
     setState('connecting', { url })
+    handshakeTimer = setTimeout(() => handleAbnormalClose('连接服务器超时'), 10000)
 
     try {
       // 捕获本次 SocketTask, 旧连接的迟到事件(重连/页面切换)一律忽略
@@ -272,12 +278,12 @@ function createMqttClient(opts) {
         fail: (err) => {
           if (socketTask !== task) return
           log('error', 'WebSocket连接请求失败: ' + (err.errMsg || ''))
-          setState('failed', { reason: '无法发起连接: ' + (err.errMsg || '未知错误'), url })
+          handleAbnormalClose('无法发起连接')
         }
       })
       if (!task) {
         log('error', 'WebSocket连接请求失败: 未返回 SocketTask')
-        setState('failed', { reason: '无法创建连接', url })
+        handleAbnormalClose('无法创建连接')
         return
       }
       socketTask = task
@@ -285,7 +291,7 @@ function createMqttClient(opts) {
       task.onOpen(() => {
         if (socketTask !== task) return
         log('info', 'WebSocket已建立, 发送MQTT CONNECT')
-        sendBytes(buildConnect(clientId))
+        if (!sendBytes(buildConnect(clientId))) handleAbnormalClose('无法发送连接请求')
       })
 
       task.onMessage((res) => {
@@ -306,24 +312,46 @@ function createMqttClient(opts) {
       })
     } catch (error) {
       log('error', '创建WebSocket异常: ' + error)
-      setState('failed', { reason: '创建连接异常', url })
+      handleAbnormalClose('创建连接异常')
     }
   }
 
   // 统一处理异常断开: 停心跳并上报, 不自动重连
   function handleAbnormalClose(reason) {
-    stopPingTimer()
-    connected = false
-    setState('closed', { reason })
+    const state = connected ? 'closed' : 'failed'
+    teardownSocket()
+    setState(state, { reason })
   }
 
   function teardownSocket() {
     stopPingTimer()
-    if (socketTask) {
-      try { socketTask.close({}) } catch (e) { /* 连接可能已断, 忽略 */ }
-      socketTask = null
-    }
+    clearTimeout(handshakeTimer)
+    pendingSubscriptions.clear()
+    const previous = socketTask
+    socketTask = null
     connected = false
+    if (previous) {
+      try { previous.close({}) } catch (e) { /* 连接可能已断, 忽略 */ }
+    }
+  }
+
+  function markConnected() {
+    clearTimeout(handshakeTimer)
+    connected = true
+    startPingTimer()
+    setState('connected')
+  }
+
+  function subscribe() {
+    const topics = (opts.topics || []).filter(topic => !isControlTopic(topic))
+    for (const topic of topics) {
+      pendingSubscriptions.add(nextPacketId())
+      if (!sendBytes(buildSubscribe(topic))) {
+        handleAbnormalClose('无法发送订阅请求')
+        return
+      }
+    }
+    if (!topics.length) markConnected()
   }
 
   /* ==================== 报文解析 ==================== */
@@ -338,43 +366,32 @@ function createMqttClient(opts) {
         const returnCode = bytes[3]
         if (returnCode === 0) {
           log('info', 'CONNACK接受, 开始订阅')
-          connected = true
-          setState('connected', {})
-          startPingTimer()
-          // 稍作等待再订阅, 与原实现节奏一致
-          setTimeout(() => {
-            (opts.topics || []).forEach((topic) => {
-              // 指令主题是纯文本控制通道, 订阅它只会把自己发出的指令原样收回来,
-              // 再当 JSON 解析就刷 "Unexpected token" 报错 —— 直接跳过并给出提示。
-              if (isControlTopic(topic)) {
-                log('warn', `主题 ${topic} 是指令通道(纯文本控制), 不能作为数据主题订阅, 已跳过`)
-                return
-              }
-              nextPacketId()
-              sendBytes(buildSubscribe(topic))
-            })
-          }, 300)
+          subscribe()
         } else {
           const reasons = ['连接被接受', '协议版本不支持', '客户端ID不合法', '服务器不可用', '用户名密码错误', '未授权']
           handleAbnormalClose('服务器拒绝连接: ' + (reasons[returnCode] || returnCode))
         }
       } else if (type === 9) {
         // SUBACK: bytes[4] 为授予QoS, 0x80=失败
-        const granted = bytes.length > 4 ? bytes[4] : 0
+        if (bytes.length < 5) return
+        const packetId = (bytes[2] << 8) + bytes[3]
+        if (!pendingSubscriptions.delete(packetId)) return
+        const granted = bytes[4]
         if (granted === 0x80) {
           handleAbnormalClose('订阅被拒绝(检查主题权限)')
           return
         }
         log('info', 'SUBACK订阅成功, QoS ' + granted)
+        if (!pendingSubscriptions.size) markConnected()
         if (opts.onSubscribed) opts.onSubscribed(granted)
       } else if (type === 3) {
         // PUBLISH
+        if (!connected) return
         const parsed = parsePublish(bytes)
         if (parsed && opts.onPayload) opts.onPayload(parsed.text, parsed.topic)
       } else if (type === 4) {
-        // PUBACK: QoS1发布确认(执行器页控制指令), 清除待确认记录
+        // PUBACK 只表示服务器收到了指令。
         const packetId = (bytes[2] << 8) + bytes[3]
-        delete pendingQos1[packetId]
         log('info', 'PUBACK packetId=' + packetId)
       } else if (type === 13) {
         // PINGRESP: 心跳应答, 连接健康
@@ -400,17 +417,13 @@ function createMqttClient(opts) {
     } while ((byte & 0x80) !== 0)
 
     const topicLength = (bytes[pos] << 8) + bytes[pos + 1]
-    let topic = ''
-    for (let i = 0; i < topicLength; i++) topic += String.fromCharCode(bytes[pos + 2 + i])
+    const topic = decodeUtf8(bytes.subarray(pos + 2, pos + 2 + topicLength))
     pos += 2 + topicLength
 
     const qos = (bytes[0] >> 1) & 0x03
     if (qos > 0) pos += 2
 
-    const payloadBytes = bytes.slice(pos)
-    let text = ''
-    for (let i = 0; i < payloadBytes.length; i++) text += String.fromCharCode(payloadBytes[i])
-    return { topic, text }
+    return { topic, text: decodeUtf8(bytes.subarray(pos)) }
   }
 
   /* ==================== 对外接口 ==================== */
@@ -422,11 +435,7 @@ function createMqttClient(opts) {
       return false
     }
     const level = (qos === 1) ? 1 : 0
-    const built = buildPublish(topic, message, level)
-    if (level === 1 && built.packetId != null) {
-      pendingQos1[built.packetId] = { topic, message, ts: Date.now() }  // 登记待PUBACK确认
-    }
-    return sendBytes(built.bytes)
+    return sendBytes(buildPublish(topic, message, level))
   }
 
   // 用户主动断开: 发送 DISCONNECT 后关闭

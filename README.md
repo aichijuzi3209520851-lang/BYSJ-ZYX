@@ -49,7 +49,7 @@ PC 上位机通过串口解析后经 MQTT 上云，微信小程序订阅数据�
 | [`01-STM32-Firmware`](./01-STM32-Firmware) | 下位机固件：裸机分时隙主循环、四路传感采集、OLED 显示、声光报警、执行器联动、双串口指令毫秒级响应 | C / Keil MDK5 / 标准外设库 |
 | [`02-PC-UpperComputer`](./02-PC-UpperComputer) | PC 上位机：串口解析、曲线图表、MQTT 发布/订阅转发、登录鉴权 | C# .NET Framework 4.7.2 / WinForms / MQTTnet |
 | [`03-EMQX-Server`](./03-EMQX-Server) | EMQX 一键启动器（MQTT.exe）与服务器部署说明 | C# .NET 10 控制台 |
-| [`04-WeChat-Miniprogram`](./04-WeChat-Miniprogram) | 微信小程序：登入页、温室主题轮播首页、五项环境数据、执行器远程控制、报警提醒、MQTT 配置与历史 | 原生小程序 / MQTT over WebSocket |
+| [`04-WeChat-Miniprogram`](./04-WeChat-Miniprogram) | 微信小程序：登录、温室首页、五项环境数据、设备控制、报警提醒、MQTT 配置与历史 | 原生小程序 / MQTT over WebSocket |
 | [`05-Testing-Tool`](./05-Testing-Tool) | 物联网链路调试台：固件帧模拟(上行) + MQTT 订阅监控 + 指令控制台(下行)，无硬件全链路联调，协议模板可复用 | C# .NET 10 WinForms / MQTTnet |
 
 ## 核心特性
@@ -68,8 +68,8 @@ PC 上位机通过串口解析后经 MQTT 上云，微信小程序订阅数据�
   | 光照强度 | — | **仅采集展示，不联动**（与固件 `Light.h` 约定一致） |
 
 - **稳定的小程序 MQTT 接入**：keep-alive 60s + 30s PINGREQ 心跳 + 指数退避自动重连 + DISCONNECT 优雅退出
-- **小程序登入页**：全幅温室实拍封面（Unsplash License 实拍，调色烘焙进图片，不依赖 CSS filter）+ 近实白玻璃表单卡，与首页同一套设计令牌；登录态本地持久化，三页 `onShow` 守卫
-- **小程序温室主题轮播首页**：4 张 Pexels 免费商用实拍图（大棚纵览/番茄/草莓/LED 垂直农场）自动轮播 + 胶囊指示点
+- **小程序登录与首页**：使用内置温室背景，支持登录记忆、浅色与深色主题。首页可直接进入环境监测或设备控制。
+- **小程序监测与控制反馈**：环境监测显示接收时间，断线或超时后保留上次读数。设备控制以设备回报为准，指令发出后显示等待、确认或超时状态。
 - **调试台完整落盘**：界面日志框只留最近 500 行，完整会话日志始终写入 `%APPDATA%\IotLinkLab\logs\`；一键查看 / 另存为
 - **调试台数据导出**：上行帧 / 下行指令 / 订阅消息统一记录，导出 UTF-8 带 BOM 的 CSV（Excel 直接打开不乱码，一条记录一行）
 - **上位机附加能力**：GDI+ 实时四曲线图（温度/湿度/土壤/光照）、CSV 导出、登录鉴权（默认 `admin` / `admin`，支持注销重登）

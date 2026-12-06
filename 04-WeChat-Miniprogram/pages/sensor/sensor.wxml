@@ -1,175 +1,56 @@
-<!-- 传感器数据页 -->
-<view class="page-bg" aria-hidden="true">
-  <image class="page-bg-photo" src="/images/bg-sensor.jpg" mode="aspectFill" />
-  <view class="page-bg-scrim"></view>
-  <view class="page-bg-glow"></view>
-</view>
+<import src="/styles/connection.wxml" />
+<view class="container monitor theme-{{appearance || 'light'}}">
+  <view class="photo-hero photo-hero--operations">
+    <image class="hero-image" src="/images/background-monitor.jpg" mode="aspectFill" aria-hidden="true" />
+    <view class="hero-shade"></view>
+    <view class="hero-copy">
+      <text class="hero-title">环境监测</text>
+      <text class="hero-caption">空气、土壤与光照</text>
+    </view>
+  </view>
+  <template is="connection" data="{{mqttConnected, connecting, hasSavedConfig, connectionFailed, connectionDetail: lastUpdateTime ? ((dataFresh ? '最后接收 ' : '上次数据 · 接收于 ') + lastUpdateTime) : ''}}" />
 
-<view class="container">
-
-  <view class="page-heading">
-    <text class="page-heading-title">传感器</text>
-    <text class="page-heading-sub">5 项环境参数 · 1.5 秒刷新</text>
+  <view wx:if="{{!lastUpdateTime}}" class="card no-data">
+    <view class="no-data-copy">
+      <text class="section-title">{{mqttConnected ? '等待环境数据' : '还没有环境数据'}}</text>
+      <text class="caption">{{mqttConnected ? '请检查上位机是否已发布数据。' : (connecting ? '连接后会自动接收数据。' : '连接服务器后即可查看读数。')}}</text>
+    </view>
+    <image class="no-data-image" src="/images/illustration-sensor.jpg" mode="aspectFit" aria-hidden="true" />
   </view>
 
-  <!-- 连接状态栏 -->
-  <view class="conn-bar card {{mqttConnected ? 'conn-bar--on' : ''}}">
-    <view class="conn-info">
-      <view class="pulse-dot {{mqttConnected ? '' : 'conn-dot--off'}}"></view>
-      <view class="conn-text">
-        <text class="conn-title">{{mqttConnected ? '已连接 EMQX' : (connecting ? '连接中…' : '未连接服务器')}}</text>
-        <text class="conn-sub t-caption" wx:if="{{mqttConnected}}">{{mqttTopic}}</text>
+  <block wx:else>
+    <view wx:if="{{!dataFresh && mqttConnected}}" class="monitor-notice">
+      <text>已超过 10 秒未收到新数据，请检查上位机。</text>
+    </view>
+    <view wx:if="{{sensorData.warning}}" class="alarm">
+      <image class="alarm-icon" src="/ICON/蜂鸣器-开状态.png" mode="aspectFit" aria-hidden="true" />
+      <view>
+        <text class="section-title">{{dataFresh ? '温室环境报警' : '上次环境报警'}}</text>
+        <text class="caption">{{sensorData.alarmType || '请检查超限指标和温室环境。'}}</text>
       </view>
     </view>
-    <view class="conn-actions">
-      <button wx:if="{{!mqttConnected && !connecting && mqttTopic}}"
-        class="conn-btn conn-btn--config" size="mini" bindtap="showMqttConfig">配置</button>
-      <button class="conn-btn {{mqttConnected ? 'conn-btn--ghost' : ''}}" size="mini"
-        bindtap="onConnBtnTap">
-        {{mqttConnected ? '断开' : (connecting ? '连接中' : (mqttTopic ? '重连' : '配置'))}}
-      </button>
+    <view class="readings-heading">
+      <text class="section-title">环境读数</text>
+      <text class="caption">{{dataFresh ? '更新中' : '上次数据'}}</text>
     </view>
-  </view>
-
-  <!-- 报警横幅(数据以固件上报的 hasAlarm 为准) -->
-  <view class="alarm-banner card" wx:if="{{mqttConnected && sensorData.warning}}">
-    <image class="alarm-icon" src="/ICON/蜂鸣器-开状态.png" mode="aspectFit" />
-    <view class="alarm-text">
-      <text class="alarm-title">温室环境报警</text>
-      <text class="alarm-detail t-caption">{{sensorData.alarmType || '环境参数超出统一阈值'}}</text>
-    </view>
-  </view>
-
-  <!-- 数据卡片网格 -->
-  <view class="grid">
-    <!-- 温度 -->
-    <view class="cell card {{sensorData.temperature > thresholds.temperature ? 'cell--alarm' : ''}}">
-      <view class="cell-head">
-        <view class="cell-icon-wrap">
-          <image class="cell-icon"
-            src="{{sensorData.temperature > thresholds.temperature ? '/ICON/温度_报警状态.png' : '/ICON/温度.png'}}"
-            mode="aspectFit" />
+    <view class="readings">
+      <view wx:for="{{readings}}" wx:key="key" class="card reading {{item.wide ? 'reading--wide' : ''}} {{item.fault ? 'reading--alarm' : ''}}">
+        <view class="reading-head">
+          <image class="reading-icon" src="{{item.icon}}" mode="aspectFit" aria-hidden="true" />
+          <text class="label">{{item.label}}</text>
         </view>
-        <text class="cell-name">温度</text>
-      </view>
-      <text class="cell-value">{{sensorData.temperature == null ? '--' : sensorData.temperature}}<text class="cell-unit">°C</text></text>
-    </view>
-
-    <!-- 湿度 -->
-    <view class="cell card {{sensorData.humidity > thresholds.humidity ? 'cell--alarm' : ''}}">
-      <view class="cell-head">
-        <view class="cell-icon-wrap">
-          <image class="cell-icon"
-            src="{{sensorData.humidity > thresholds.humidity ? '/ICON/湿度_报警状态.png' : '/ICON/湿度.png'}}"
-            mode="aspectFit" />
-        </view>
-        <text class="cell-name">空气湿度</text>
-      </view>
-      <text class="cell-value">{{sensorData.humidity == null ? '--' : sensorData.humidity}}<text class="cell-unit">%RH</text></text>
-    </view>
-
-    <!-- 土壤湿度 -->
-    <view class="cell card {{sensorData.soilMoisture > thresholds.soilMoisture ? 'cell--alarm' : ''}}">
-      <view class="cell-head">
-        <view class="cell-icon-wrap">
-          <image class="cell-icon"
-            src="{{sensorData.soilMoisture > thresholds.soilMoisture ? '/ICON/水位_报警状态.png' : '/ICON/水位.png'}}"
-            mode="aspectFit" />
-        </view>
-        <text class="cell-name">土壤湿度</text>
-      </view>
-      <text class="cell-value">{{sensorData.soilMoisture == null ? '--' : sensorData.soilMoisture}}<text class="cell-unit">%</text></text>
-    </view>
-
-    <!-- 光照强度(仅采集展示, 与固件 Light.h 一致: 不参与报警联动) -->
-    <view class="cell card">
-      <view class="cell-head">
-        <view class="cell-icon-wrap">
-          <image class="cell-icon" src="/ICON/光照.png" mode="aspectFit" />
-        </view>
-        <text class="cell-name">光照强度</text>
-      </view>
-      <text class="cell-value">{{sensorData.lightPercent == null ? '--' : sensorData.lightPercent}}<text class="cell-unit">%</text></text>
-    </view>
-
-    <!-- 空气质量(占满整行) -->
-    <view class="cell cell--wide card {{sensorData.airQuality === 'bad' ? 'cell--alarm' : ''}}">
-      <view class="cell-icon-wrap cell-icon-wrap--wide">
-        <image class="cell-icon" src="{{sensorData.airQuality === 'bad' ? '/ICON/空气质量劣状态.png' : '/ICON/空气质量优状态.png'}}" mode="aspectFit" />
-      </view>
-      <view class="cell-wide-body">
-        <text class="cell-name">空气质量</text>
-        <text class="cell-value cell-value--text">{{sensorData.airQuality === 'bad' ? '污染' : (sensorData.airQuality === 'nice' ? '良好' : '--')}}</text>
-      </view>
-    </view>
-  </view>
-
-  <!-- 设备控制入口 -->
-  <view class="actuator-entry card" bindtap="goToActuator" hover-class="actuator-entry--hover">
-    <view class="actuator-entry-icon-wrap">
-      <image class="actuator-entry-icon" src="/ICON/风扇-关状态.png" mode="aspectFit" />
-    </view>
-    <view class="actuator-entry-body">
-      <text class="actuator-entry-title">天窗 / 风扇控制</text>
-    </view>
-    <text class="actuator-entry-arrow">›</text>
-  </view>
-
-  <!-- 更新时间 -->
-  <view class="update-row" wx:if="{{lastUpdateTime}}">
-    <text class="t-caption">最后更新 {{lastUpdateTime}}</text>
-  </view>
-
-  <!-- ==================== 配置弹窗 ==================== -->
-  <view class="modal-mask" wx:if="{{showConfig}}" catchtap="hideConfig">
-    <view class="modal card" catchtap="stopPropagation">
-      <view class="modal-head">
-        <text class="t-title">服务器配置</text>
-        <text class="modal-close" bindtap="hideConfig">×</text>
-      </view>
-
-      <view class="field">
-        <text class="field-label">服务器地址</text>
-        <input class="field-input" type="text" placeholder="电脑 Wi-Fi 的 IPv4 地址, 如 192.168.46.46"
-          placeholder-class="field-placeholder" value="{{mqttHost}}" bindinput="onHostInput" />
-        <text class="field-hint" wx:if="{{hostHint}}">{{hostHint}}</text>
-        <text class="field-hint" wx:else>填电脑 Wi-Fi 网卡的地址。VMware/Hyper-V/Tailscale 的网段手机连不上, 模拟器却能连</text>
-      </view>
-
-      <view class="field">
-        <text class="field-label">WebSocket 端口</text>
-        <input class="field-input" type="number" placeholder="EMQX 默认 8083"
-          placeholder-class="field-placeholder" value="{{mqttPort}}" bindinput="onPortInput" />
-      </view>
-
-      <view class="field">
-        <text class="field-label">订阅主题</text>
-        <input class="field-input" type="text" placeholder="必填 · 与上位机发布主题一致(默认 {{dataTopicDefault}})"
-          placeholder-class="field-placeholder" value="{{mqttTopic}}" bindinput="onTopicInput" />
-        <text class="field-hint">green/control 是指令下发通道, 订阅它收不到数据, 应填 {{dataTopicDefault}}</text>
-      </view>
-
-      <!-- 连接历史: 连接过一次即可在下次直接选用 -->
-      <view class="history" wx:if="{{history.length > 0}}">
-        <view class="history-head">
-          <text class="field-label">连接历史</text>
-          <text class="t-caption">点击填入</text>
-        </view>
-        <view class="history-item" wx:for="{{history}}" wx:key="index"
-          data-item="{{item}}" bindtap="onHistoryTap">
-          <view class="history-info">
-            <text class="history-topic">{{item.topic}}</text>
-            <text class="t-caption">{{item.host}}:{{item.port}}</text>
-          </view>
-          <text class="history-del" catchtap="onHistoryRemove" data-index="{{index}}">移除</text>
+        <view class="reading-value">
+          <text>{{item.value == null ? '—' : item.value}}</text>
+          <text class="reading-unit" wx:if="{{item.value != null && item.unit}}">{{item.unit}}</text>
+          <text class="reading-fault" wx:if="{{item.fault}}">{{item.fault}}</text>
         </view>
       </view>
-
-      <view class="modal-foot">
-        <button class="btn-ghost" bindtap="hideConfig">取消</button>
-        <button class="btn-primary" bindtap="saveConfigAndConnect">保存并连接</button>
-      </view>
     </view>
-  </view>
+  </block>
 
+  <view class="monitor-tools">
+    <button class="button" hover-class="button--pressed" bindtap="showAlarmThresholds">报警阈值</button>
+    <button class="button" hover-class="button--pressed" bindtap="goToActuator">前往设备控制</button>
+  </view>
+  <template is="connectionSettings" data="{{showConfig, draft, hostHint, configError, dataTopicDefault, history}}" />
 </view>

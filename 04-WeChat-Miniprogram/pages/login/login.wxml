@@ -1,62 +1,31 @@
-<!-- 登入页: 全幅封面 + 底部玻璃表单卡 -->
-<view class="login">
-
-  <!-- 封面层: 温室实拍, 整体压成深绿调, 与首页署名名片同色系 -->
-  <view class="login-bg" aria-hidden="true">
-    <image class="login-bg-photo" src="/images/login-cover.jpg" mode="aspectFill" />
-    <view class="login-bg-scrim"></view>
-    <view class="login-bg-glow"></view>
-  </view>
-
-  <!-- 顶部: 品牌主标题 + 副标题 -->
-  <view class="login-head">
-    <view class="login-brand-bar"></view>
-    <text class="login-brand">智能温室大棚监测系统</text>
-    <text class="login-sub">环境数据与设备控制的统一入口</text>
-  </view>
-
-  <!-- 底部: 玻璃输入卡(登录态判定完成后才出现, 避免已登录用户瞥见表单) -->
-  <view class="login-foot" wx:if="{{ready}}">
-
-    <view class="login-card lg-panel">
-
-      <text class="login-card-title">账号登入</text>
-      <text class="login-card-lead">查看实时环境数据与设备状态</text>
-
-      <view class="field">
-        <text class="field-label">账号</text>
-        <input class="field-input"
-          value="{{account}}"
-          placeholder="请输入账号"
-          placeholder-class="field-placeholder"
-          maxlength="20"
-          confirm-type="next"
-          cursor-spacing="24"
-          bindinput="onAccountInput" />
-      </view>
-
-      <view class="field">
-        <text class="field-label">密码</text>
-        <input class="field-input"
-          value="{{password}}"
-          password="{{true}}"
-          placeholder="请输入密码"
-          placeholder-class="field-placeholder"
-          maxlength="20"
-          confirm-type="done"
-          cursor-spacing="24"
-          bindinput="onPasswordInput"
-          bindconfirm="onLogin" />
-      </view>
-
-      <button class="btn-primary login-btn"
-        loading="{{submitting}}"
-        disabled="{{submitting}}"
-        bindtap="onLogin">登入</button>
-
+<view wx:if="{{ready}}" class="container login theme-{{appearance || 'light'}}">
+  <view class="photo-hero login-hero">
+    <image class="hero-image" src="/images/background-login.jpg" mode="aspectFill" aria-hidden="true" />
+    <view class="hero-shade"></view>
+    <view class="hero-copy">
+      <text class="hero-title">智能温室</text>
+      <text class="hero-caption">环境监测与设备控制</text>
     </view>
-
-    <text class="login-mark">STM32 · MQTT · 微信小程序</text>
   </view>
-
+  <view class="card login-form">
+    <text class="section-title">账号登录</text>
+    <view class="field">
+      <text class="label">账号</text>
+      <input class="field-input" value="{{account}}" placeholder="请输入账号" placeholder-class="field-placeholder"
+        maxlength="20" confirm-type="next" cursor-spacing="24"
+        bindinput="onAccountInput" bindconfirm="focusPassword" aria-label="账号" />
+      <text wx:if="{{errorField === 'account'}}" class="field-error">{{errorMessage}}</text>
+    </view>
+    <view class="field">
+      <text class="label">密码</text>
+      <input class="field-input" value="{{password}}" password="{{true}}" placeholder="请输入密码"
+        placeholder-class="field-placeholder" maxlength="20" confirm-type="done" cursor-spacing="24"
+        focus="{{passwordFocused}}" bindblur="blurPassword" bindinput="onPasswordInput" bindconfirm="onLogin"
+        aria-label="密码" />
+      <text wx:if="{{errorField === 'password'}}" class="field-error">{{errorMessage}}</text>
+    </view>
+    <text wx:if="{{errorField === 'form'}}" class="field-error login-error">{{errorMessage}}</text>
+    <button class="button button--primary login-button" hover-class="button--pressed" loading="{{submitting}}"
+      disabled="{{submitting}}" bindtap="onLogin">登录</button>
+  </view>
 </view>

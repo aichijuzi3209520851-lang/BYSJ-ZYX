@@ -1,164 +1,55 @@
-<!-- 执行器控制页 -->
-<view class="page-bg" aria-hidden="true">
-  <image class="page-bg-photo" src="/images/bg-actuator.jpg" mode="aspectFill" />
-  <view class="page-bg-scrim"></view>
-  <view class="page-bg-glow"></view>
-</view>
-
-<view class="container">
-
-  <view class="page-heading">
-    <text class="page-heading-title">执行器</text>
-    <text class="page-heading-sub">天窗与风扇 · 双模式控制</text>
-  </view>
-
-  <!-- 连接状态栏 -->
-  <view class="conn-bar card {{mqttConnected ? 'conn-bar--on' : ''}}">
-    <view class="conn-info">
-      <view class="pulse-dot {{mqttConnected ? '' : 'conn-dot--off'}}"></view>
-      <view class="conn-text">
-        <text class="conn-title">{{mqttConnected ? '已连接 EMQX' : (connecting ? '连接中…' : '未连接服务器')}}</text>
-        <text class="conn-sub t-caption" wx:if="{{mqttConnected}}">{{mqttTopic}}</text>
-      </view>
-    </view>
-    <view class="conn-actions">
-      <button wx:if="{{!mqttConnected && !connecting && mqttTopic}}"
-        class="conn-btn conn-btn--config" size="mini" bindtap="showMqttConfig">配置</button>
-      <button class="conn-btn {{mqttConnected ? 'conn-btn--ghost' : ''}}" size="mini"
-        bindtap="onConnBtnTap">
-        {{mqttConnected ? '断开' : (connecting ? '连接中' : (mqttTopic ? '重连' : '配置'))}}
-      </button>
+<import src="/styles/connection.wxml" />
+<view class="container control theme-{{appearance || 'light'}}">
+  <view class="photo-hero photo-hero--operations">
+    <image class="hero-image" src="/images/background-control.jpg" mode="aspectFill" aria-hidden="true" />
+    <view class="hero-shade"></view>
+    <view class="hero-copy">
+      <text class="hero-title">设备控制</text>
+      <text class="hero-caption">天窗与风扇</text>
     </view>
   </view>
+  <template is="connection" data="{{mqttConnected, connecting, hasSavedConfig, connectionFailed, connectionDetail: lastUpdateTime ? ((deviceFresh ? '状态更新 ' : '上次状态 · 接收于 ') + lastUpdateTime) : (mqttConnected ? '等待设备状态上报' : '')}}" />
 
-  <!-- 控制模式切换 -->
   <view class="card mode-card">
     <view class="mode-head">
-      <text class="mode-title">控制模式</text>
+      <text class="section-title">控制模式</text>
+      <text class="mode-status">{{mode ? ((!deviceFresh ? '上次：' : '') + (mode === 'manual' ? '手动控制' : '自动联动')) : '模式未知'}}</text>
     </view>
-
-    <view class="mode-seg">
-      <view class="mode-seg-item {{mode === 'auto' ? 'mode-seg-item--on' : ''}}"
-        hover-class="mode-seg-hover" bindtap="setMode" data-mode="auto">
-        <text>自动联动</text>
-      </view>
-      <view class="mode-seg-item {{mode === 'manual' ? 'mode-seg-item--on' : ''}}"
-        hover-class="mode-seg-hover" bindtap="setMode" data-mode="manual">
-        <text>手动控制</text>
-      </view>
+    <text class="caption">{{!mqttConnected ? '请先连接服务器。' : (!deviceFresh ? '请等待设备状态上报。' : (mode === 'auto' ? '设备按环境条件联动。切换手动后可操作。' : (!mode ? '等待模式上报。可选择需要的控制模式。' : '可以手动操作天窗与风扇。')))}}</text>
+    <view class="mode-actions">
+      <button class="button {{mode === 'auto' ? 'button--selected' : ''}}" hover-class="button--pressed"
+        disabled="{{!mqttConnected || !deviceFresh || pendingCommand || mode === 'auto'}}" data-mode="auto" bindtap="setMode">自动联动</button>
+      <button class="button {{mode === 'manual' ? 'button--selected' : ''}}" hover-class="button--pressed"
+        disabled="{{!mqttConnected || !deviceFresh || pendingCommand || mode === 'manual'}}" data-mode="manual" bindtap="setMode">手动控制</button>
     </view>
   </view>
 
-  <!-- 设备控制卡片 -->
-  <view class="grid">
-    <!-- 天窗(舵机) -->
-    <view class="device card {{device.servoStatus === 'ON' ? 'device--on' : ''}}">
-      <view class="device-icon-wrap">
-        <image class="device-icon"
-          src="{{device.servoStatus === 'ON' ? '/ICON/窗户-开状态.png' : '/ICON/窗户-关状态.png'}}"
-          mode="aspectFit" />
-      </view>
-      <text class="device-name">天窗</text>
-      <view class="device-chip {{device.servoStatus === 'ON' ? 'device-chip--on' : ''}}">
-        <view class="chip-dot"></view>
-        <text class="chip-text">{{device.servoStatus === 'ON' ? '开启' : (device.servoStatus === 'OFF' ? '关闭' : '待数据')}}</text>
-      </view>
-      <view class="device-btns">
-        <button class="dev-btn dev-btn--open {{mode !== 'manual' ? 'dev-btn--disabled' : ''}}"
-          hover-class="dev-btn-hover" bindtap="onWindowOpen">打开</button>
-        <button class="dev-btn dev-btn--close {{mode !== 'manual' ? 'dev-btn--disabled' : ''}}"
-          hover-class="dev-btn-hover" bindtap="onWindowClose">关闭</button>
-      </view>
-    </view>
-
-    <!-- 风扇(电机) -->
-    <view class="device card {{device.motorStatus === 'ON' ? 'device--on' : ''}}">
-      <view class="device-icon-wrap">
-        <image class="device-icon"
-          src="{{device.motorStatus === 'ON' ? '/ICON/风扇-开状态.png' : '/ICON/风扇-关状态.png'}}"
-          mode="aspectFit" />
-      </view>
-      <text class="device-name">风扇</text>
-      <view class="device-chip {{device.motorStatus === 'ON' ? 'device-chip--on' : ''}}">
-        <view class="chip-dot"></view>
-        <text class="chip-text">{{device.motorStatus === 'ON' ? '运行' : (device.motorStatus === 'OFF' ? '停止' : '待数据')}}</text>
-      </view>
-      <view class="device-btns">
-        <button class="dev-btn dev-btn--open {{mode !== 'manual' ? 'dev-btn--disabled' : ''}}"
-          hover-class="dev-btn-hover" bindtap="onFanOn">启动</button>
-        <button class="dev-btn dev-btn--close {{mode !== 'manual' ? 'dev-btn--disabled' : ''}}"
-          hover-class="dev-btn-hover" bindtap="onFanOff">停止</button>
-      </view>
-    </view>
+  <view class="control-feedback {{commandResult === 'unconfirmed' || commandResult === 'failed' ? 'control-feedback--notice' : ''}}"
+    wx:if="{{lastCmd}}">
+    <text class="label">{{lastCmd.text}} · {{lastCmd.time}}</text>
+    <text class="caption">{{pendingCommand ? '等待设备回报' : (commandResult === 'confirmed' ? '设备已确认' : (commandResult === 'failed' ? '指令发送失败' : '未收到设备确认'))}}</text>
   </view>
 
-  <!-- 最近指令 -->
-  <view class="card cmd-log">
-    <view class="cmd-row">
-      <text class="cmd-label">最近指令</text>
-      <text class="cmd-value">{{lastCmd ? lastCmd.text : '暂无'}}</text>
-    </view>
-    <view class="cmd-row" wx:if="{{lastUpdateTime}}">
-      <text class="cmd-label">状态更新</text>
-      <text class="cmd-value">{{lastUpdateTime}}</text>
-    </view>
-  </view>
-
-  <!-- ==================== 配置弹窗 ==================== -->
-  <view class="modal-mask" wx:if="{{showConfig}}" catchtap="hideConfig">
-    <view class="modal card" catchtap="stopPropagation">
-      <view class="modal-head">
-        <text class="t-title">服务器配置</text>
-        <text class="modal-close" bindtap="hideConfig">×</text>
-      </view>
-
-      <view class="field">
-        <text class="field-label">服务器地址</text>
-        <input class="field-input" type="text" placeholder="电脑 Wi-Fi 的 IPv4 地址, 如 192.168.46.46"
-          placeholder-class="field-placeholder" value="{{mqttHost}}" bindinput="onHostInput" />
-        <text class="field-hint" wx:if="{{hostHint}}">{{hostHint}}</text>
-        <text class="field-hint" wx:else>填电脑 Wi-Fi 网卡的地址。VMware/Hyper-V/Tailscale 的网段手机连不上, 模拟器却能连</text>
-      </view>
-
-      <view class="field">
-        <text class="field-label">WebSocket 端口</text>
-        <input class="field-input" type="number" placeholder="EMQX 默认 8083"
-          placeholder-class="field-placeholder" value="{{mqttPort}}" bindinput="onPortInput" />
-      </view>
-
-      <view class="field">
-        <text class="field-label">数据主题</text>
-        <input class="field-input" type="text" placeholder="与上位机发布主题一致(默认 {{dataTopicDefault}})"
-          placeholder-class="field-placeholder" value="{{mqttTopic}}" bindinput="onTopicInput" />
-        <text class="field-hint">填 green/control 会把本页发出的指令收回并报 JSON 解析错误, 应填 {{dataTopicDefault}}</text>
-      </view>
-
-      <view class="field">
-        <text class="field-label">指令主题(固定)</text>
-        <view class="field-static">{{controlTopic}}</view>
-      </view>
-
-      <!-- 连接历史(与传感器页共用) -->
-      <view class="history" wx:if="{{history.length > 0}}">
-        <view class="history-head">
-          <text class="field-label">连接历史</text>
-          <text class="t-caption">点击填入</text>
-        </view>
-        <view class="history-item" wx:for="{{history}}" wx:key="index"
-          data-item="{{item}}" bindtap="onHistoryTap">
-          <view class="history-info">
-            <text class="history-topic">{{item.topic}}</text>
-            <text class="t-caption">{{item.host}}:{{item.port}}</text>
-          </view>
-          <text class="history-del" catchtap="onHistoryRemove" data-index="{{index}}">移除</text>
+  <text class="section-title device-list-title">设备状态</text>
+  <view class="device-list">
+    <view class="card device" wx:for="{{devices}}" wx:key="key">
+      <view class="device-head">
+        <view class="device-icon-wrap"><image class="device-icon" src="{{device[item.key] === 'ON' ? item.onIcon : item.offIcon}}"
+          mode="aspectFit" aria-hidden="true" /></view>
+        <view class="device-copy">
+          <text class="section-title">{{item.name}}</text>
+          <text class="caption">{{device[item.key] ? ((!deviceFresh ? '上次：' : '') + (device[item.key] === 'ON' ? item.onState : item.offState)) : '待上报'}}</text>
         </view>
       </view>
-
-      <view class="modal-foot">
-        <button class="btn-ghost" bindtap="hideConfig">取消</button>
-        <button class="btn-primary" bindtap="saveConfigAndConnect">保存并连接</button>
+      <view class="device-actions">
+        <button class="button button--primary" hover-class="button--pressed" data-key="{{item.key}}" data-target="ON"
+          disabled="{{!mqttConnected || !deviceFresh || mode !== 'manual' || !device[item.key] || pendingCommand || device[item.key] === 'ON'}}"
+          aria-label="{{item.name}}：{{item.onLabel}}" bindtap="setDevice">{{item.onLabel}}</button>
+        <button class="button" hover-class="button--pressed" data-key="{{item.key}}" data-target="OFF"
+          disabled="{{!mqttConnected || !deviceFresh || mode !== 'manual' || !device[item.key] || pendingCommand || device[item.key] === 'OFF'}}"
+          aria-label="{{item.name}}：{{item.offLabel}}" bindtap="setDevice">{{item.offLabel}}</button>
       </view>
     </view>
   </view>
-
+  <template is="connectionSettings" data="{{showConfig, draft, hostHint, configError, dataTopicDefault, history}}" />
 </view>
