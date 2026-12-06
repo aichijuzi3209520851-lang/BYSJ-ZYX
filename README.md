@@ -4,7 +4,7 @@
 
 用 STM32 采集温湿度、土壤湿度、光照和空气质量，在电脑上看趋势，在微信里查报警、开天窗和关风扇。没有单片机时，也能用调试台模拟设备。
 
-[Windows 安装包](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/tag/windows-2026.12.06) · [界面实拍](#界面实拍) · [各司其职](#各司其职) · [数据怎么走](#数据怎么走) · [快速开始](#快速开始)
+[完整操作手册与故障排查](./docs/智能温室操作手册.md) · [Windows 安装包](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/tag/windows-2026.12.06) · [界面实拍](#界面实拍) · [各司其职](#各司其职) · [数据怎么走](#数据怎么走) · [快速开始](#快速开始) · [AI Agent 联调技能](./.agents/skills/zyx-greenhouse/SKILL.md)
 
 ![STM32](https://img.shields.io/badge/STM32-F103C8T6-blue?style=for-the-badge&logo=stmicroelectronics&logoColor=white)
 ![Bare-metal](https://img.shields.io/badge/固件-裸机分时隙主循环-2496ED?style=for-the-badge)
@@ -72,7 +72,7 @@
 
 ## 核心特性
 
-- **下位机裸机主循环**：`while(1)` 分时隙顺序执行 采集 → OLED 刷新 → 协议帧打印 → 串口指令消费 → 报警联动，周期 = 各步耗时 + 1.5s 延时；USART1/USART3 中断收帧、主循环消费，指令响应为**毫秒级**；ISR 共享变量统一 `volatile` 声明，DHT11 µs 级时序以关中断保护
+- **下位机裸机主循环**按轮次采集、刷新 OLED、处理 USART1/USART3 中断收到的命令并进行报警联动。每轮含采样耗时及 1.5 秒延时，执行器状态随串口帧回报。
 - **统一报警阈值（三端一致，固件为权威判定源）**：
 
   | 指标 | 报警条件 | 联动 |
@@ -83,7 +83,7 @@
   | 空气质量 | 烟雾判定 bad | 红灯 + 风扇全速排风 + 蜂鸣器 |
   | 光照强度 | — | **仅采集展示，不联动**（与固件 `Light.h` 约定一致） |
 
-- **稳定的小程序 MQTT 接入**：keep-alive 60s + 30s PINGREQ 心跳 + 指数退避自动重连 + DISCONNECT 优雅退出
+- **小程序 MQTT 接入**使用 60 秒保活和 30 秒心跳。异常断开后，用户在相应页面手动重连。
 - **小程序登录与首页**：使用内置温室背景，支持登录记忆、浅色与深色主题。首页可直接进入环境监测或设备控制。
 - **小程序监测与控制反馈**：环境监测显示接收时间，断线或超时后保留上次读数。设备控制以设备回报为准，指令发出后显示等待、确认或超时状态。
 - **调试台完整落盘**：界面日志框只留最近 500 行，完整会话日志始终写入 `%APPDATA%\IotLinkLab\logs\`；一键查看 / 另存为

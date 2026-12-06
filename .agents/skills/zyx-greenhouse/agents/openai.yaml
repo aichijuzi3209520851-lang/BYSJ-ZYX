@@ -1,0 +1,4 @@
+interface:
+  display_name: "智能温室全链路联调"
+  short_description: "带新手运行智能温室系统，按串口字节、MQTT 消息和设备回报逐段排错"
+  default_prompt: "请使用 $zyx-greenhouse，根据我手上的设备和目标，带我跑通智能温室系统，逐段验证数据与控制回报。"
