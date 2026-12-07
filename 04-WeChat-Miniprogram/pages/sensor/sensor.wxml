@@ -29,6 +29,9 @@
         <text class="caption">{{sensorData.alarmType || '请检查超限指标和温室环境。'}}</text>
       </view>
     </view>
+    <view wx:if="{{dataFresh && sensorData.configVersion && (!alarmConfigConfirmed || sensorData.configVersion !== alarmConfig.version)}}" class="monitor-notice">
+      <text>当前读数采用的报警阈值正在同步。</text>
+    </view>
     <view class="readings-heading">
       <text class="section-title">环境读数</text>
       <text class="caption">{{dataFresh ? '更新中' : '上次数据'}}</text>
@@ -43,6 +46,7 @@
           <text>{{item.value == null ? '—' : item.value}}</text>
           <text class="reading-unit" wx:if="{{item.value != null && item.unit}}">{{item.unit}}</text>
           <text class="reading-fault" wx:if="{{item.fault}}">{{item.fault}}</text>
+          <text class="reading-unit" wx:elif="{{item.status === 'missing'}}">未采集</text>
         </view>
       </view>
     </view>
@@ -51,6 +55,24 @@
   <view class="monitor-tools">
     <button class="button" hover-class="button--pressed" bindtap="showAlarmThresholds">报警阈值</button>
     <button class="button" hover-class="button--pressed" bindtap="goToActuator">前往设备控制</button>
+  </view>
+  <view wx:if="{{showAlarmConfig}}" class="sheet-mask">
+    <view class="sheet-backdrop" catchtap="closeAlarmThresholds" catchtouchmove="stopPropagation"></view>
+    <view class="sheet threshold-sheet">
+      <view class="sheet-head">
+        <text class="section-title">报警阈值</text>
+        <button class="button" hover-class="button--pressed" bindtap="closeAlarmThresholds">关闭</button>
+      </view>
+      <block wx:if="{{alarmConfig}}">
+        <text class="caption">{{mqttConnected && alarmConfigConfirmed ? '由 PC 上位机设置' : '上次收到的阈值'}}</text>
+        <view class="threshold-row" wx:for="{{alarmConfig.rows}}" wx:key="key">
+          <text class="label">{{item.label}}</text>
+          <text class="threshold-rule">{{item.rule}}</text>
+        </view>
+        <text class="caption">修改阈值请在 PC 上位机打开「报警设置」。</text>
+      </block>
+      <text wx:else class="caption">{{mqttConnected ? '暂未收到阈值。请确认 PC 上位机已连接同一个服务器。' : '连接服务器后即可同步 PC 上位机设置的阈值。'}}</text>
+    </view>
   </view>
   <template is="connectionSettings" data="{{showConfig, draft, hostHint, configError, dataTopicDefault, history}}" />
 </view>

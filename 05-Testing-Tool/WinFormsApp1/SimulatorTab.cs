@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Ports;
+using System.Text;
 
 namespace IotLinkLab
 {
@@ -21,11 +22,15 @@ namespace IotLinkLab
         private RoundedButton _btnOnce = null!, _btnStart = null!;
         private TextBox _framePreview = null!, _jsonPreview = null!;
         private CheckBox _chkSerial = null!;
+        private CheckBox _chkPcPolicy = null!;
+        private int _appliedMask;
         private ComboBox _comPort = null!, _comBaud = null!;
         private SerialPort? _serial;
         private Task _serialWork = Task.CompletedTask;
         private bool _serialWritePending;
         private bool _serialReady;
+        public bool UsesPcPolicy => _chkSerial.Checked && _chkPcPolicy.Checked;
+        public event Action? SerialCommandApplied;
         private Label _stateServo = null!, _stateMotor = null!, _stateMode = null!;   // 模拟设备实时状态
         private PictureBox _icoServo = null!, _icoMotor = null!;                      // 状态条图标(22×22), 模式用文字徽章
         private ToolTip _tips = null!;                                                // 说明性长句的唯一去处
@@ -364,6 +369,13 @@ namespace IotLinkLab
                 Margin = new Padding(0, 0, 0, UiFit.S(Theme.GapSm))
             };
             _tips.SetToolTip(_chkSerial, "发送时也把帧写入串口。用虚拟串口对联调时，两端须选互通的不同端口。");
+            _chkPcPolicy = new CheckBox
+            {
+                Text = "PC 判警", AutoSize = true, Checked = true, Enabled = false, Font = Theme.Body(),
+                ForeColor = Theme.TextPrimary, BackColor = Color.Transparent
+            };
+            _tips.SetToolTip(_chkPcPolicy, "通过串口模拟新版固件，使用上位机判断报警并回报状态。开启定时发送后接收串口指令。");
+            _chkPcPolicy.CheckedChanged += (s, e) => UpdatePreviews();
 
             _comPort = new ComboBox
             {
@@ -386,17 +398,19 @@ namespace IotLinkLab
             _chkSerial.CheckedChanged += (s, e) =>
             {
                 _comPort.Enabled = _chkSerial.Checked;
+                _chkPcPolicy.Enabled = _chkSerial.Checked;
                 _comBaud.Enabled = _chkSerial.Checked;
                 _comPortShell.Enabled = _chkSerial.Checked;
                 _comBaudShell.Enabled = _chkSerial.Checked;
                 if (!_chkSerial.Checked) ReleaseSerial();
                 NotifySerialState();
+                UpdatePreviews();
             };
             _comPort.SelectedIndexChanged += (s, e) => { ReleaseSerial(); NotifySerialState(); };
             _comBaud.SelectedIndexChanged += (s, e) => { ReleaseSerial(); NotifySerialState(); };
 
             serialPanel.Controls.Add(MakeTitle("串口输出", first: true), 0, 0);
-            serialPanel.Controls.Add(_chkSerial, 0, 1);
+            serialPanel.Controls.Add(SingleRow(_chkSerial, _chkPcPolicy), 0, 1);
             serialPanel.Controls.Add(SingleRow(_comPortShell, _comBaudShell), 0, 2);
 
             topGrid.Controls.Add(sendPanel, 0, 0);
@@ -749,19 +763,22 @@ namespace IotLinkLab
             int raw = (int)_numRaw.Value;
 
             string servo = ServoState == "ON" ? "ON " : "OFF";   // 忠实还原固件 printf("ON ")
-            string warn = Alarm.Evaluate(dht11Fail ? 0 : temp, dht11Fail ? 0 : hum, soil, ModeState == "AUTO" ? AirState() : AirState()).Has ? " Warning" : "";
-            // air 状态由场景决定(正常/烟雾); 控制台回显不影响 air
-            string air = dht11Fail ? AirState() : AirState();
+            string air = AirState();
+            bool policy = UsesPcPolicy;
+            bool warning = policy ? _appliedMask != 0 : Alarm.Evaluate(dht11Fail ? 0 : temp, dht11Fail ? 0 : hum, soil, air).Has;
+            string suffix = policy ? $" Protocol:2 AlarmMask:{_appliedMask:X}" : "";
+            if (warning) suffix += " Warning";
             if (dht11Fail)
             {
                 // DHT11 失败帧: 固件此时只打印失败提示 + 扩展字段(无 Temp/Humi 段)
-                string frame = $"{FrameCodec.Dht11FailPrefix}Soil:{soil}%(raw={raw})  Light:{light}%  Servo:{servo} Motor:{MotorState} Mode:{ModeState} Air:{air}{warn}";
+                string frame = $"{FrameCodec.Dht11FailPrefix}Soil:{soil}%(raw={raw})  Light:{light}%  Servo:{servo} Motor:{MotorState} Mode:{ModeState} Air:{air}{suffix}";
                 var fdFail = FrameCodec.Parse(frame)!;
                 return (frame, fdFail);
             }
 
-            string normal = FrameCodec.Render(_templateBox.Text, temp, hum, soil, raw, light, servo, MotorState, ModeState, air, warn);
-            var fd = FrameCodec.Parse(normal) ?? new FrameData { HasTempHum = true, Temp = temp, Hum = hum, Soil = soil, Raw = raw, Light = light, Servo = servo.Trim(), Motor = MotorState, Mode = ModeState, Air = air, Warning = warn.Length > 0 };
+            string normal = FrameCodec.Render(_templateBox.Text, temp, hum, soil, raw, light, servo, MotorState, ModeState, air, policy ? "" : suffix);
+            if (policy) normal = normal.TrimEnd() + suffix;
+            var fd = FrameCodec.Parse(normal) ?? new FrameData { HasTempHum = true, Temp = temp, Hum = hum, Soil = soil, Raw = raw, Light = light, Servo = servo.Trim(), Motor = MotorState, Mode = ModeState, Air = air, Warning = warning };
             return (normal, fd);
         }
 
@@ -776,7 +793,7 @@ namespace IotLinkLab
                 var (frame, fd) = BuildFrame(timed);
                 string json = FrameCodec.ToJson(fd, DateTime.Now);
                 _framePreview.Text = frame + "\r\n";
-                _jsonPreview.Text = "── 解析字段 ──\r\n" + Describe(fd) + "\r\n\r\n── 发布 JSON (green/data 契约) ──\r\n" + json;
+                ShowJsonPreview(fd, json);
                 FrameProduced?.Invoke(frame, fd, json);
 
                 if (_chkSerial.Checked) _ = WriteSerialAsync(frame + "\r\n");
@@ -793,12 +810,20 @@ namespace IotLinkLab
             }
         }
 
-        private static string Describe(FrameData fd)
+        private void ShowJsonPreview(FrameData fd, string json)
+        {
+            string output = UsesPcPolicy ? "\r\n\r\n由 PC 上位机根据串口帧生成并发布 MQTT 数据。"
+                : "\r\n\r\n── 发布 JSON (green/data 契约) ──\r\n" + json;
+            _jsonPreview.Text = "── 解析字段 ──\r\n" + Describe(fd) + output;
+        }
+
+        private string Describe(FrameData fd)
         {
             string t = fd.HasTempHum ? fd.Temp.ToString("0.0") : "null";
             string h = fd.HasTempHum ? fd.Hum.ToString("0.0") : "null";
             var (alarm, has) = Alarm.Evaluate(fd.HasTempHum ? fd.Temp : 0, fd.HasTempHum ? fd.Hum : 0, fd.Soil, fd.Air);
-            return $"温度={t}  湿度={h}  土壤湿度={fd.Soil}  光照={fd.Light}  Servo={fd.Servo.Trim()}  Motor={fd.Motor}  Mode={fd.Mode}  Air={fd.Air}  Warning={fd.Warning}  报警={alarm}{(has ? " ★" : "")}";
+            string decision = UsesPcPolicy ? $"已执行报警位={_appliedMask:X}" : $"报警={alarm}{(has ? " ★" : "")}";
+            return $"温度={t}  湿度={h}  土壤湿度={fd.Soil}  光照={fd.Light}  Servo={fd.Servo.Trim()}  Motor={fd.Motor}  Mode={fd.Mode}  Air={fd.Air}  {decision}";
         }
 
         private void BtnStart_Click(object? sender, EventArgs e)
@@ -845,7 +870,8 @@ namespace IotLinkLab
             if (_serialWritePending || !_serialWork.IsCompleted) return;
             if (_comPort.SelectedItem is not string port)
             {
-                Log?.Invoke("请选择串口。MQTT 发送继续。");
+                StopPcPolicyOnSerialFailure();
+                Log?.Invoke("请选择串口。");
                 _chkSerial.Checked = false;
                 return;
             }
@@ -861,6 +887,11 @@ namespace IotLinkLab
                     if (_serial == null)
                     {
                         _serial = new SerialPort(port, baud) { WriteTimeout = 500 };
+                        if (keepOpen)
+                        {
+                            var buffer = new StringBuilder();
+                            _serial.DataReceived += (sender, args) => ReadSerialCommands((SerialPort)sender, buffer);
+                        }
                         _serial.Open();
                         opened = true;
                     }
@@ -897,13 +928,21 @@ namespace IotLinkLab
                     TimeoutException => "写入超时。请检查串口设备和对端连接。",
                     _ => ex.Message
                 };
+                bool pcPolicy = UsesPcPolicy;
+                StopPcPolicyOnSerialFailure();
                 _chkSerial.Checked = false;
-                Log?.Invoke($"串口 {port} 输出失败：{reason} 已关闭同步写串口，MQTT 发送继续。");
+                Log?.Invoke($"串口 {port} 输出失败：{reason} "
+                    + (pcPolicy ? "PC 判警演示已停止，请恢复串口后再启动。" : "已关闭同步写串口，MQTT 发送继续。"));
             }
             finally
             {
                 _serialWritePending = false;
             }
+        }
+
+        private void StopPcPolicyOnSerialFailure()
+        {
+            if (UsesPcPolicy && _timer.Enabled) BtnStart_Click(this, EventArgs.Empty);
         }
 
         private void ReleaseSerial()
@@ -919,11 +958,54 @@ namespace IotLinkLab
             finally { _serial = null; }
         }
 
+        private void ReadSerialCommands(SerialPort port, StringBuilder buffer)
+        {
+            try
+            {
+                foreach (char ch in port.ReadExisting())
+                {
+                    if (ch == '\n')
+                    {
+                        string command = buffer.ToString().Trim();
+                        buffer.Clear();
+                        BeginInvoke(() =>
+                        {
+                            if (!ReferenceEquals(_serial, port) || !UsesPcPolicy) return;
+                            HandleControlCommand(command);
+                            SerialCommandApplied?.Invoke();
+                        });
+                    }
+                    else if (buffer.Length < 128) buffer.Append(ch);
+                }
+            }
+            catch (InvalidOperationException) { /* 发送停止或窗口关闭。 */ }
+            catch (IOException ex)
+            {
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    try { BeginInvoke(() => Log?.Invoke("读取串口指令失败：" + ex.Message)); }
+                    catch (InvalidOperationException) { /* 关闭时不再更新窗口。 */ }
+                }
+            }
+        }
+
         /// <summary>固件模拟回显: 收到控制指令时更新状态(自动模式下设备指令被固件忽略)。</summary>
         public void HandleControlCommand(string cmd)
         {
             cmd = cmd.Trim();
-            if (cmd == "mode-0") { ModeState = "AUTO"; Log?.Invoke("固件回显: mode-0 → 自动模式"); }
+            if (UsesPcPolicy && cmd.Length == 8 && cmd.StartsWith("PC:", StringComparison.Ordinal)
+                && cmd[4] == ':' && cmd[6] == ':' && "0123456789ABCDEF".Contains(cmd[3])
+                && "N01".Contains(cmd[5]) && "N01".Contains(cmd[7]))
+            {
+                _appliedMask = Convert.ToInt32(cmd.Substring(3, 1), 16);
+                if (ModeState == "AUTO")
+                {
+                    if (cmd[5] != 'N') ServoState = cmd[5] == '1' ? "ON" : "OFF";
+                    if (cmd[7] != 'N') MotorState = cmd[7] == '1' ? "ON" : "OFF";
+                }
+                Log?.Invoke("固件已应用串口策略：" + cmd);
+            }
+            else if (cmd == "mode-0") { ModeState = "AUTO"; Log?.Invoke("固件回显: mode-0 → 自动模式"); }
             else if (cmd == "mode-1") { ModeState = "MAN"; Log?.Invoke("固件回显: mode-1 → 手动模式"); }
             else if (ModeState == "MAN")
             {
@@ -947,7 +1029,7 @@ namespace IotLinkLab
                 var (frame, fd) = BuildFrame();
                 string json = FrameCodec.ToJson(fd, DateTime.Now);
                 _framePreview.Text = frame + "\r\n";
-                _jsonPreview.Text = "── 解析字段 ──\r\n" + Describe(fd) + "\r\n\r\n── 发布 JSON (green/data 契约) ──\r\n" + json;
+                ShowJsonPreview(fd, json);
             }
             catch { /* 初始化期间控件未就绪, 忽略 */ }
         }

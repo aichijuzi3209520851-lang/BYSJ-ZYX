@@ -10,7 +10,7 @@
   *          │   └→ while(1) 主循环, 周期 = 采集+显示+打印耗时 + 1.5s延时  │
   *          │       1.DHT11温湿度读取(带重试)   2.土壤ADC + 光照ADC       │
   *          │       3.烟雾消抖判定              4.OLED数值区增量刷新      │
-  *          │       5.串口指令解析(USART1/3)    6.报警判定→LED/蜂鸣/联动  │
+  *          │       5.串口指令解析(USART1/3)    6.执行PC下发的声光和联动 │
   *          │       7.协议帧printf输出(1.5s/帧) 8.OLED显示保活            │
   *          │ 中断: USART1/3 收指令帧→主循环消费(见 System/usart.c)       │
   *          └───────────────────────────────────────────────────────────┘
@@ -69,13 +69,8 @@
 #define SMOKE_ALARM_LED PBout(4)  // 浓烟指示灯:与红灯同源(烟雾), 双灯增强可见性
 #define BEEP PAout(7)             // 蜂鸣器:低电平导通(任一报警即响)
 
-/* ==================== 统一报警阈值(三端契约) ====================
- * STM32固件 / PC上位机 / 微信小程序使用同一组数值, 固件为权威判定源:
- * 固件本地毫秒级联动执行器, 上位机/小程序仅做展示与远程手动控制。
- * 修改任一阈值必须三端同步, 否则三端报警状态不一致! */
-#define ALARM_TEMP_MAX   26   // 温度报警上限(°C), 依据: 温室作物适宜区间
-#define ALARM_HUMI_MAX   85   // 空气湿度报警上限(%RH)
-#define ALARM_SOIL_MAX   40   // 土壤湿度报警上限(%, 超过视为过湿)
+/* PC 策略位：温度=1，空气湿度=2，土壤湿度=4，烟雾=8。 */
+static uint8_t alarm_mask;
 
 /* ==================== 全局状态变量 ====================
  * 裸机单线程: 主循环顺序读写, 无并发; 例外是usart.c中断侧只写
@@ -100,7 +95,7 @@ uint8_t light_percent;          // 光照强度百分比(0~100, 越大越亮)
   * @retval 无
   * @note   执行耗时: <1ms(纯GPIO寄存器配置)
   *         LED全部低电平点亮(灌电流接法, 单片机IO灌电流能力更强),
-  *         初始状态: 全灭(写1), 蜂鸣器关闭(写0)
+  *         初始状态: 全灭(写1), 蜂鸣器关闭(写1)
   *         注意: PB10在此被配为普通推挽输出, 覆盖uart3_init中的
   *         USART3_TX复用配置(调用顺序: uart3_init先于本函数), 即
   *         串口3设计上仅接收不发送
@@ -148,7 +143,7 @@ void Alarm_Hardware_Init(void)
     YELLOW_LED = 1;
     BLUE_LED = 1;
     SMOKE_ALARM_LED = 1;
-    BEEP = 0;
+    BEEP = 1;
 }
 
 /**
@@ -192,38 +187,77 @@ void Check_Air_Quality(void)
   *         与报警联动互相覆盖(自动模式下执行器归报警逻辑管辖)
   *         执行耗时: 命中指令时含PWM设置 <0.1ms, 无阻塞
   */
+static int Is_Policy_Target(char target)
+{
+    return target == 'N' || target == '0' || target == '1';
+}
+
+static void Apply_PC_Policy(uint8_t mask, char window, char fan)
+{
+    alarm_mask = mask;
+    YELLOW_LED = (mask & 3) ? 0 : 1;
+    BLUE_LED = (mask & 4) ? 0 : 1;
+    RED_LED = SMOKE_ALARM_LED = (mask & 8) ? 0 : 1;
+    BEEP = mask ? 0 : 1;
+
+    if (!manual_mode)
+    {
+        if (window != 'N')
+        {
+            servo_angle = window == '1' ? 180 : 0;
+            Servo_SetAngle(servo_angle);
+        }
+        if (fan != 'N')
+        {
+            motor_status = fan == '1';
+            Motor_SetSpeed(motor_status ? 100 : 0);
+        }
+    }
+}
+
 static void Parse_Command_Frame(const char *buf, u16 len)
 {
+    if (len == 8 && strncmp(buf, "PC:", 3) == 0 && buf[4] == ':' && buf[6] == ':'
+        && Is_Policy_Target(buf[5]) && Is_Policy_Target(buf[7]))
+    {
+        char hex = buf[3];
+        if (hex >= '0' && hex <= '9')
+            Apply_PC_Policy(hex - '0', buf[5], buf[7]);
+        else if (hex >= 'A' && hex <= 'F')
+            Apply_PC_Policy(hex - 'A' + 10, buf[5], buf[7]);
+        return;
+    }
+
     // 模式切换指令: 任意时刻生效(不判manual_mode)
-    if(len >= 6 && strncmp(buf, "mode-0", 6) == 0)
+    if(len == 6 && strncmp(buf, "mode-0", 6) == 0)
     {
         manual_mode = 0;  // 切换到自动模式
     }
-    else if(len >= 6 && strncmp(buf, "mode-1", 6) == 0)
+    else if(len == 6 && strncmp(buf, "mode-1", 6) == 0)
     {
         manual_mode = 1;  // 切换到手动模式
     }
-    // 设备控制指令: 仅手动模式生效(自动模式由Handle_Alarms联动管辖)
+    // 设备控制指令: 仅手动模式生效(自动模式采用 PC 策略指令)
     else if(manual_mode)
     {
         // 舵机指令: DUOJ-1开窗角度与自动模式联动一致(180°)
-        if(len >= 6 && strncmp(buf, "DUOJ-0", 6) == 0)
+        if(len == 6 && strncmp(buf, "DUOJ-0", 6) == 0)
         {
             Servo_SetAngle(0);     // 关窗(0°)
             servo_angle = 0;
         }
-        else if(len >= 6 && strncmp(buf, "DUOJ-1", 6) == 0)
+        else if(len == 6 && strncmp(buf, "DUOJ-1", 6) == 0)
         {
             Servo_SetAngle(180);   // 开窗(180°)
             servo_angle = 180;
         }
         // 电机指令
-        else if(len >= 7 && strncmp(buf, "MOTOR-0", 7) == 0)
+        else if(len == 7 && strncmp(buf, "MOTOR-0", 7) == 0)
         {
             Motor_SetSpeed(0);     // 停止电机
             motor_status = 0;
         }
-        else if(len >= 7 && strncmp(buf, "MOTOR-1", 7) == 0)
+        else if(len == 7 && strncmp(buf, "MOTOR-1", 7) == 0)
         {
             Motor_SetSpeed(100);   // 电机全速
             motor_status = 1;
@@ -260,72 +294,6 @@ void Process_Serial_Command(void)
 }
 
 /**
-  * @brief  报警判定与声光输出(主循环每轮调用)
-  * @param  无
-  * @retval uint8_t: 1=温湿度报警触发(供协议帧附加Warning), 0=未触发
-  * @note   统一阈值判定(与上位机/小程序三端一致):
-  *         温度>26°C 或 湿度>85%RH → 黄灯 | 土壤>40%(过湿) → 蓝灯
-  *         空气=bad → 红灯+浓烟灯 | 任一报警 → 蜂鸣器
-  *         自动模式(manual_mode=0)下联动执行器:
-  *           烟雾bad → 电机全速排风; 温湿度报警 → 舵机开窗180°
-  *         手动模式下只控声光, 不碰执行器(执行器归串口指令管辖)
-  *         执行耗时: <0.1ms(纯GPIO+比较); 每轮都全量刷新LED状态,
-  *         无需消抖(报警为稳态判定, 抖动由传感器侧消抖兜底)
-  */
-uint8_t Handle_Alarms(void)
-{
-    // 1. 温湿度报警(任一越限即触发)
-    uint8_t temp_humi_alarm = (temperature > ALARM_TEMP_MAX || humidity > ALARM_HUMI_MAX) ? 1 : 0;
-
-    // 2. 土壤过湿报警(湿度>ALARM_SOIL_MAX; 若想改为"过干报警"把 > 改成 <)
-    uint8_t water_alarm = (water_percent > ALARM_SOIL_MAX) ? 1 : 0;
-
-    // 3. 烟雾报警(空气质量为bad)
-    uint8_t smoke_alarm = (strcmp(air_status, "bad") == 0) ? 1 : 0;
-
-    // 声光输出: LED低电平点亮(写0亮), 蜂鸣器低电平导通
-    YELLOW_LED = temp_humi_alarm ? 0 : 1;
-    BLUE_LED = water_alarm ? 0 : 1;
-    RED_LED = smoke_alarm ? 0 : 1;
-    SMOKE_ALARM_LED = smoke_alarm ? 0 : 1;  // 浓烟灯与红灯同源, 双灯增强可见性
-
-    // 蜂鸣器: 任一报警即触发(经验值: 三类报警同响便于现场快速识别)
-    BEEP = (temp_humi_alarm || water_alarm || smoke_alarm) ? 0 : 1;
-
-    // 执行器联动: 仅自动模式(手动模式下执行器归串口指令管辖,
-    // 本函数不碰舵机/电机, 避免两个来源互相覆盖状态)
-    if (!manual_mode)
-    {
-        // 电机联动: 烟雾报警 → 全速排风; 解除 → 停止
-        if (smoke_alarm)
-        {
-            Motor_SetSpeed(100);  // 全速正转
-            motor_status = 1;
-        }
-        else
-        {
-            Motor_SetSpeed(0);    // 停止
-            motor_status = 0;
-        }
-
-        // 舵机联动: 温湿度报警 → 开窗180°通风; 解除 → 关窗
-        if (temp_humi_alarm)
-        {
-            Servo_SetAngle(180);
-            servo_angle = 180;
-        }
-        else
-        {
-            Servo_SetAngle(0);
-            servo_angle = 0;
-        }
-    }
-
-    // 返回温湿度报警状态(供协议帧决定是否附加Warning字样)
-    return temp_humi_alarm;
-}
-
-/**
   * @brief  程序主入口: 外设初始化 → OLED静态标签 → 1.5s周期主循环
   * @param  无
   * @retval 无(永不返回)
@@ -355,7 +323,6 @@ uint8_t Handle_Alarms(void)
   */
 int main(void)
 {
-    uint8_t temp_humi_alarm_status;  // 温湿度报警状态(供协议帧附加Warning)
     uint8_t dht11_ok;                // DHT11本轮读取成功标志(第1/2行显示"--"用)
 
     uart_init(9600);     // 串口1: 上位机协议输出+指令接收(PA9/PA10)
@@ -417,28 +384,14 @@ int main(void)
         /* ---- 5. 串口指令消费与解析(mode-x/DUOJ-x/MOTOR-x) ---- */
         Process_Serial_Command();
 
-        /* ---- 6. 报警判定与声光/执行器联动 ---- */
-        temp_humi_alarm_status = Handle_Alarms();
-
-        /* ---- 7. 协议帧输出(上位机按字段正则解析, 1.5s/帧) ----
-         * 帧格式: Temp:%dC Humi:%d%%RH Soil:%d%%(raw=%d) Light:%d%%
-         *         Servo:ON|OFF Motor:ON|OFF Mode:AUTO|MAN Air:nice|bad [Warning]\r\n
-         * Warning后缀由固件报警判定附加(上位机同源阈值展示)
-         * Mode字段: manual_mode=0输出AUTO, =1输出MAN, 供上位机/小程序
-         * 回显当前控制模式(避免小程序本地模式状态与固件失步) */
+        /* 协议版本和已执行的报警位随设备状态一起回报。 */
         printf("Servo:%s Motor:%s Mode:%s ",
                (servo_angle == 180) ? "ON " : "OFF",
                (motor_status == 1) ? "ON " : "OFF",
                manual_mode ? "MAN" : "AUTO");
 
-        if (temp_humi_alarm_status || (water_percent > ALARM_SOIL_MAX) || (strcmp(air_status, "bad") == 0))
-        {
-            printf("Air:%s Warning\r\n", air_status);  // 有报警时附加Warning
-        }
-        else
-        {
-            printf("Air:%s\r\n", air_status);  // 无报警时正常打印
-        }
+        printf("Air:%s Protocol:2 AlarmMask:%X%s\r\n", air_status,
+               (unsigned int)alarm_mask, alarm_mask ? " Warning" : "");
 
         /* ---- 8. OLED显示保活: 每1.5s重发充电泵+显示开, 自动救回灭屏 ---- */
         OLED_DisplayOn();

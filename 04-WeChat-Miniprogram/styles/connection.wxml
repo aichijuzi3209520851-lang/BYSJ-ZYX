@@ -62,7 +62,7 @@
       <text class="field-error" wx:if="{{configError.field === 'form'}}">{{configError.message}}</text>
       <view class="sheet-actions">
         <button class="button" hover-class="button--pressed" bindtap="hideConfig">取消</button>
-        <button class="button button--primary" hover-class="button--pressed" bindtap="saveConfigAndConnect">保存并连接</button>
+        <button class="button button--primary" hover-class="button--pressed" bindtap="saveConfigAndConnect">连接</button>
       </view>
     </view>
   </view>

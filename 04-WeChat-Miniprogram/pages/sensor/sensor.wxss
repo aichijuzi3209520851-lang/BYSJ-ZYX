@@ -31,3 +31,14 @@
 .monitor-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; margin-top: 20rpx; }
 .monitor-tools button.button { width: 100%; min-width: 0; padding: 10rpx; background: transparent; }
 .monitor-tools button.button--pressed { background: var(--sage); }
+.threshold-sheet .caption { display: block; }
+.threshold-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 20rpx;
+  padding: 18rpx 0;
+  border-bottom: 1px solid var(--line);
+}
+.threshold-row:last-of-type { margin-bottom: 16rpx; }
+.threshold-rule { font-size: 28rpx; text-align: right; font-variant-numeric: tabular-nums; }

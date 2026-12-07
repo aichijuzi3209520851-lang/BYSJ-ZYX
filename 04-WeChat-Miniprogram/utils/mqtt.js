@@ -175,6 +175,7 @@ function createMqttClient(opts) {
   let handshakeTimer = null
   let packetIdSeq = 0
   let connected = false
+  let brokerAccepted = false
   const pendingSubscriptions = new Set()
 
   const log = (level, msg) => { if (opts.onLog) opts.onLog(level, msg) }
@@ -330,6 +331,7 @@ function createMqttClient(opts) {
     const previous = socketTask
     socketTask = null
     connected = false
+    brokerAccepted = false
     if (previous) {
       try { previous.close({}) } catch (e) { /* 连接可能已断, 忽略 */ }
     }
@@ -365,6 +367,7 @@ function createMqttClient(opts) {
         // CONNACK: bytes[3] 为返回码, 0=接受
         const returnCode = bytes[3]
         if (returnCode === 0) {
+          brokerAccepted = true
           log('info', 'CONNACK接受, 开始订阅')
           subscribe()
         } else {
@@ -386,7 +389,8 @@ function createMqttClient(opts) {
         if (opts.onSubscribed) opts.onSubscribed(granted)
       } else if (type === 3) {
         // PUBLISH
-        if (!connected) return
+        // 已获准的订阅可以先收到保留消息，其他订阅可能仍在等待 SUBACK。
+        if (!brokerAccepted) return
         const parsed = parsePublish(bytes)
         if (parsed && opts.onPayload) opts.onPayload(parsed.text, parsed.topic)
       } else if (type === 4) {

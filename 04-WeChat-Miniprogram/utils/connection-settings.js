@@ -66,11 +66,14 @@ const connectionSettings = {
 
   saveHistory(config) {
     try {
+      wx.setStorageSync(CONFIG_KEY, config)
+      this._savedConfig = config
       const key = historyKey(config)
       const entries = readHistory().filter(item => historyKey(item) !== key)
       const history = [config, ...entries].slice(0, HISTORY_MAX)
       wx.setStorageSync(HISTORY_KEY, history)
       this.updateVisibleHistory(history)
+      this.setData({ hasSavedConfig: true })
     } catch (error) {
       console.error('保存连接历史失败:', error)
     }
@@ -130,7 +133,7 @@ const connectionSettings = {
       error = { field: 'host', message: '请填写服务器地址。' }
     } else if (!/^\d{1,5}$/.test(config.port) || Number(config.port) < 1 || Number(config.port) > 65535) {
       error = { field: 'port', message: '请填写 1 到 65535 之间的端口。' }
-    } else if (!config.topic || isControlTopic(config.topic)) {
+    } else if (!config.topic || /[+#]/.test(config.topic) || isControlTopic(config.topic)) {
       error = { field: 'topic', message: '请填写上位机发布的数据主题，例如 ' + DEFAULT_DATA_TOPIC + '。' }
     }
     if (error) {
@@ -158,12 +161,6 @@ const connectionSettings = {
 
   applyConnectionSettings(config) {
     if (!this.data.showConfig || this.data.connecting) return
-    try {
-      wx.setStorageSync(CONFIG_KEY, config)
-    } catch (error) {
-      this.setData({ configError: { field: 'form', message: '连接设置保存失败，请重试。' } })
-      return
-    }
     this._savedConfig = config
     this.setData({ hasSavedConfig: true, showConfig: false })
     this.startClient(config)

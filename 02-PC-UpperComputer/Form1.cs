@@ -105,16 +105,6 @@ namespace DHT11
         private RoundedButton logoutButton;
         private readonly List<CardPanel> _cards = new List<CardPanel>();
 
-        // 统一报警阈值(与STM32固件/微信小程序保持一致, 三端使用同一组数值)
-        // 报警条件: 温度>26°C 或 空气湿度>85%RH 或 土壤湿度>40% 或 空气污染
-        private double _tempMax = 26.0;
-        private double _humMax = 85.0;
-        private int _soilMax = 40;
-
-        // 报警状态
-        private bool _tempAlarm = false;
-        private bool _humAlarm = false;
-
         // 配色方案: 统一走 AppTheme 设计令牌(温室绿+暖木+奶油白, Organic Biophilic)
         private Color primaryColor = AppTheme.Primary;
         private Color successColor = AppTheme.Success;
@@ -134,8 +124,10 @@ namespace DHT11
         private bool _awaitingFrame;
         private int _serialSession;
         private string _modeStatus;
-        private string _pendingMode;
-        private DateTime _modeRequestedAt;
+        private string _pendingCommand;
+        private bool _commandSent;
+        private bool _mqttConnecting;
+        private DateTime _commandRequestedAt;
         private string _modeFeedback;
 
         // MQTT客户端和配置
@@ -160,6 +152,7 @@ namespace DHT11
             InitializeCustomComponents();
             InitializeMqttClient();
             LoadAvailablePorts();
+            LoadSavedSettings();
             _reportTimer.Tick += (s, e) => RefreshReportStatus();
             _reportTimer.Start();
         }
@@ -229,6 +222,7 @@ namespace DHT11
                 BackColor = AppTheme.Primary
             };
             headerPanel.Paint += HeaderPanel_Paint;
+            headerPanel.Resize += (sender, args) => headerPanel.Invalidate();
 
             Label appTitle = new Label
             {
@@ -262,7 +256,7 @@ namespace DHT11
             {
                 Location = new Point(0, 0),
                 AutoSize = true,
-                Text = "爱吃橘子",
+                Text = "周颖暄",
                 Font = new Font("微软雅黑", 9F),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent
@@ -296,8 +290,7 @@ namespace DHT11
             {
                 Location = new Point(PadOuter, HeaderHeight + GapBlock),
                 Size = new Size(this.ClientSize.Width - PadOuter * 2, ConnectHeight),
-                Radius = 12,
-                ShowAccent = false
+                Radius = 12
             };
             connectPanel.Paint += ConnectPanel_Paint;
 
@@ -367,6 +360,8 @@ namespace DHT11
             // 清空/导出 在 ApplyResponsiveLayout 里按卡片宽度右对齐
             clearButton = CreateStyledButton("清空数据", new Point(0, 34), new Size(92, 26), warningColor);
             clearButton.Click += ClearButton_Click;
+            alarmSettingsButton = CreateStyledButton("报警设置", new Point(0, 34), new Size(92, 26), primaryColor);
+            alarmSettingsButton.Click += ShowAlarmSettings;
 
             exportButton = CreateStyledButton("导出CSV", new Point(0, 34), new Size(92, 26), primaryColor);
             exportButton.Click += ExportButton_Click;
@@ -468,7 +463,7 @@ namespace DHT11
                 portLabel, comPortComboBox, refreshButton,
                 baudRateLabel, baudRateComboBox,
                 openButton, closeButton, lblStatus,
-                clearButton, exportButton,
+                alarmSettingsButton, clearButton, exportButton,
                 mqttBrokerLabel, mqttBrokerTextBox,
                 mqttTopicLabel, mqttTopicTextBox,
                 mqttSubscribeTopicLabel, mqttSubscribeTopicTextBox,
@@ -591,9 +586,7 @@ namespace DHT11
             {
                 Location = new Point(PadOuter, 0),
                 Size = new Size(this.ClientSize.Width - PadOuter * 2, DeviceHeight),
-                Radius = AppTheme.RadiusCard,
-                ShowAccent = true,
-                AccentColor = AppTheme.Primary
+                Radius = AppTheme.RadiusCard
             };
 
             Label deviceTitle = new Label
@@ -758,6 +751,7 @@ namespace DHT11
             int cardWidth = innerWidth;
             exportButton.Location = new Point(cardWidth - 16 - exportButton.Width, 34);
             clearButton.Location = new Point(exportButton.Left - 8 - clearButton.Width, 34);
+            alarmSettingsButton.Location = new Point(clearButton.Left - 8 - alarmSettingsButton.Width, 34);
 
             int checkLeft = cardWidth - 16 - mqttAutoPublishCheckBox.Width;
             int statusWidth = TextRenderer.MeasureText("● 连接失败", mqttStatusLabel.Font).Width;
@@ -836,6 +830,7 @@ namespace DHT11
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle full = headerPanel.ClientRectangle;
+            if (full.Width == 0 || full.Height == 0) return;
 
             Image banner = LoadIconSafely("ICON\\banner-greenhouse.jpg");
             if (banner != null)
@@ -845,12 +840,25 @@ namespace DHT11
                 float sourceHeight = full.Height / scale;
                 var srcWin = new RectangleF((banner.Width - sourceWidth) / 2f,
                     (banner.Height - sourceHeight) / 2f, sourceWidth, sourceHeight);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(banner, full, srcWin.X, srcWin.Y, srcWin.Width, srcWin.Height, GraphicsUnit.Pixel);
             }
 
             using (LinearGradientBrush scrim = new LinearGradientBrush(full,
-                Color.FromArgb(150, 9, 44, 27), Color.FromArgb(60, 12, 52, 32), 0f))
+                Color.FromArgb(196, 8, 27, 19), Color.FromArgb(176, 8, 27, 19), 0f))
             {
+                scrim.InterpolationColors = new ColorBlend
+                {
+                    Positions = new[] { 0f, 0.30f, 0.54f, 0.73f, 1f },
+                    Colors = new[]
+                    {
+                        Color.FromArgb(196, 8, 27, 19),
+                        Color.FromArgb(158, 8, 27, 19),
+                        Color.FromArgb(20, 8, 27, 19),
+                        Color.FromArgb(30, 8, 27, 19),
+                        Color.FromArgb(176, 8, 27, 19)
+                    }
+                };
                 g.FillRectangle(scrim, full);
             }
 
@@ -887,16 +895,14 @@ namespace DHT11
         }
 
         /// <summary>
-        /// 统一卡片外观: 白底 + 圆角 + 1px 描边 + 可选左侧主题色竖条。
+        /// 统一卡片外观: 白底 + 圆角 + 1px 描边。
         /// 做成 Panel 子类(而不是给每个 Panel 挂 Paint 事件)是为了打开双缓冲, 消除频繁刷新时的闪烁。
         /// </summary>
         private sealed class CardPanel : Panel
         {
             private static readonly Color StrokeColor = AppTheme.CardStroke;
 
-            public Color AccentColor { get; set; } = Color.Transparent;
             public int Radius { get; set; } = AppTheme.RadiusCard;
-            public bool ShowAccent { get; set; }
 
             public CardPanel()
             {
@@ -922,14 +928,6 @@ namespace DHT11
                 {
                     g.FillPath(fill, path);
                     g.DrawPath(border, path);
-                }
-
-                if (ShowAccent && AccentColor.A != 0)
-                {
-                    using (SolidBrush accent = new SolidBrush(AccentColor))
-                    {
-                        g.FillRectangle(accent, new Rectangle(2, 16, 3, Math.Max(4, Height - 32)));
-                    }
                 }
 
                 base.OnPaint(e);   // 必须调用, 否则外层挂的 Paint 事件(如 ConnectPanel_Paint)不会触发
@@ -1020,7 +1018,7 @@ namespace DHT11
         {
             try
             {
-                string avatarPath = Path.Combine(Application.StartupPath, "ICON\\爱吃橘子.jpg");
+                string avatarPath = Path.Combine(Application.StartupPath, "ICON\\周颖暄.jpg");
                 if (File.Exists(avatarPath))
                 {
                     // 修复: 原实现 Image.FromFile 后既不解码副本也不释放, 头像文件被进程长期锁定。
@@ -1080,57 +1078,6 @@ namespace DHT11
         }
 
         // 更新报警状态
-        private void UpdateAlarmStatus(double? temp, double? hum)
-        {
-            // 检查温度报警(统一阈值: >26°C, 与固件/小程序一致)
-            bool tempAlarmNew = (temp > _tempMax);
-            if (tempAlarmNew != _tempAlarm)
-            {
-                _tempAlarm = tempAlarmNew;
-                if (_tempAlarm)
-                {
-                    tempIconPictureBox.Image = LoadIconSafely("ICON\\温度_报警状态.png");
-                    LogMessage($"⚠ 温度报警！当前: {temp:F1}°C, 阈值: >{_tempMax:F1}°C", warningColor);
-                }
-                else
-                {
-                    tempIconPictureBox.Image = LoadIconSafely("ICON\\温度.png");
-                    if (temp.HasValue) LogMessage($"✓ 温度恢复正常: {temp:F1}°C", successColor);
-                }
-            }
-
-            // 检查湿度报警(统一阈值: >85%RH, 与固件/小程序一致)
-            bool humAlarmNew = (hum > _humMax);
-            if (humAlarmNew != _humAlarm)
-            {
-                _humAlarm = humAlarmNew;
-                if (_humAlarm)
-                {
-                    humIconPictureBox.Image = LoadIconSafely("ICON\\湿度_报警状态.png");
-                    LogMessage($"⚠ 湿度报警！当前: {hum:F1}%, 阈值: >{_humMax:F1}%", warningColor);
-                }
-                else
-                {
-                    humIconPictureBox.Image = LoadIconSafely("ICON\\湿度.png");
-                    if (hum.HasValue) LogMessage($"✓ 湿度恢复正常: {hum:F1}%", successColor);
-                }
-            }
-        }
-
-        // 获取当前报警类型(统一阈值方案, 与STM32固件/微信小程序保持一致)
-        // 报警条件: 温度>26°C / 湿度>85%RH / 土壤湿度>40% / 空气污染
-        private string GetAlarmType(FrameData frame)
-        {
-            bool tempAlarm = frame.Temp > _tempMax;
-            bool humAlarm = frame.Hum > _humMax;
-            if (tempAlarm && humAlarm) return "温度湿度报警";
-            if (tempAlarm) return "温度报警";
-            if (humAlarm) return "湿度报警";
-            if (frame.Soil > _soilMax) return "土壤过湿报警";
-            if (frame.Air == "bad") return "空气污染报警";
-            return frame.Warning ? "设备报警" : "正常";
-        }
-
         private void InitializeSerialPort()
         {
             _serialPort = new SerialPort
@@ -1251,8 +1198,8 @@ namespace DHT11
         private void CloseSerialPort()
         {
             Interlocked.Increment(ref _serialSession);
-            _pendingMode = null;
-            _modeFeedback = null;
+            _modeFeedback = _pendingCommand == null ? null : "串口已断开，未收到确认";
+            _pendingCommand = null;
             try
             {
                 if (_serialPort != null && _serialPort.IsOpen)
@@ -1281,7 +1228,7 @@ namespace DHT11
         {
             _history.Clear();
             _lastReportAt = null;
-            _modeStatus = _pendingMode = _modeFeedback = null;
+            _modeStatus = _pendingCommand = _modeFeedback = null;
             logTextBox.Clear();
             _logCharCount = 0;
 
@@ -1292,7 +1239,10 @@ namespace DHT11
             ShowSensorWarning(tempLabel, tempWarningLabel, "");
             ShowSensorWarning(humLabel, humWarningLabel, "");
             ShowSensorWarning(waterLabel, soilWarningLabel, "");
-            UpdateAlarmStatus(null, null);
+            _latestFrame = null;
+            _displayedAlarm = null;
+            TrySetIcon(tempIconPictureBox, "ICON\\温度.png");
+            TrySetIcon(humIconPictureBox, "ICON\\湿度.png");
             TrySetIcon(waterIconPictureBox, "ICON\\水位.png");
             TrySetIcon(airQualityIconPictureBox, "ICON\\空气质量优状态.png");
             TrySetIcon(windowIconPictureBox, "ICON\\窗户-关状态.png");
@@ -1413,17 +1363,27 @@ namespace DHT11
 
             FrameData frame = parsed.Value;
             frame.ReceivedAt = receivedAt.ToLocalTime();
-            frame.Alarm = GetAlarmType(frame);
+            EvaluateAlarm(ref frame);
+            bool protocolChanged = _awaitingFrame || _latestFrame?.Protocol2 != frame.Protocol2;
+            _latestFrame = frame;
+            if (protocolChanged && !frame.Protocol2)
+                LogMessage("设备使用旧版协议。上位机可判断环境报警，设备仍使用固件内置联动。", warningColor);
 
             _lastReportAt = receivedAt;
             _awaitingFrame = false;
             _modeStatus = frame.Mode;
-            if (_pendingMode != null && frame.Mode == _pendingMode && receivedAt >= _modeRequestedAt
-                && receivedAt - _modeRequestedAt < ReportTimeout)
+            if (_pendingCommand != null && _commandSent && receivedAt >= _commandRequestedAt
+                && receivedAt - _commandRequestedAt < ReportTimeout && CommandMatched(frame, _pendingCommand))
             {
-                _pendingMode = null;
-                _modeFeedback = null;
-                LogMessage("设备已回报控制模式");
+                LogMessage("设备已确认：" + _pendingCommand, successColor);
+                _pendingCommand = null;
+                _modeFeedback = "设备已确认";
+            }
+            bool current = IsReportCurrent(DateTime.UtcNow);
+            if (frame.Protocol2 && current)
+            {
+                if (_pendingCommand != null && !_commandSent) WritePendingCommand();
+                else SendAlarmPolicy(frame);
             }
 
             tempLabel.Text = frame.Temp?.ToString("F1", CultureInfo.InvariantCulture) ?? "--.-";
@@ -1436,22 +1396,10 @@ namespace DHT11
             servoLabel.ForeColor = frame.Servo == null ? textSecondaryColor : frame.Servo == "ON" ? successColor : darkColor;
             motorLabel.ForeColor = frame.Motor == null ? textSecondaryColor : frame.Motor == "ON" ? successColor : darkColor;
 
-            bool polluted = frame.Air == "bad";
-            airQualityLabel.ForeColor = polluted ? dangerColor : frame.Air == null ? textSecondaryColor : successColor;
-            TrySetIcon(airQualityIconPictureBox, polluted ? "ICON\\空气质量劣状态.png" : "ICON\\空气质量优状态.png");
-            TrySetIcon(waterIconPictureBox, frame.Soil > _soilMax ? "ICON\\水位_报警状态.png" : "ICON\\水位.png");
             TrySetIcon(windowIconPictureBox, frame.Servo == "ON" ? "ICON\\窗户-开状态.png" : "ICON\\窗户-关状态.png");
             TrySetIcon(fanIconPictureBox, frame.Motor == "ON" ? "ICON\\风扇-开状态.png" : "ICON\\风扇-关状态.png");
 
-            bool hasAlarm = frame.Alarm != "正常";
-            bool hasAlarmInputs = frame.Temp.HasValue && frame.Hum.HasValue && frame.Soil.HasValue && frame.Air != null;
-            buzzerLabel.Text = hasAlarm ? "报警" : hasAlarmInputs ? "静音" : "待上报";
-            buzzerLabel.ForeColor = hasAlarm ? dangerColor : hasAlarmInputs ? darkColor : textSecondaryColor;
-            ShowSensorWarning(tempLabel, tempWarningLabel, frame.Temp > _tempMax ? "偏高" : "");
-            ShowSensorWarning(humLabel, humWarningLabel, frame.Hum > _humMax ? "偏高" : "");
-            ShowSensorWarning(waterLabel, soilWarningLabel, frame.Soil > _soilMax ? "过湿" : "");
-            TrySetIcon(buzzerIconPictureBox, hasAlarm ? "ICON\\蜂鸣器-开状态.png" : "ICON\\蜂鸣器-关状态.png");
-            UpdateAlarmStatus(frame.Temp, frame.Hum);
+            RenderAlarm(frame);
 
             _history.Add(frame);
             if (_history.Count > MaxHistoryPoints) _history.RemoveAt(0);
@@ -1477,6 +1425,10 @@ namespace DHT11
             public string Air;
             public string Mode;
             public bool Warning;
+            public bool Protocol2;
+            public int? AppliedMask;
+            public int DesiredMask;
+            public string TempAlarm, HumAlarm, SoilAlarm, SmokeAlarm, ConfigVersion;
             public string Alarm;
             public DateTime ReceivedAt;
         }
@@ -1493,6 +1445,9 @@ namespace DHT11
                 Motor = ReadState(line, @"(?:^|\s)Motor:(ON|OFF)(?=\s|$)"),
                 Air = ReadState(line, @"(?:^|\s)Air:(nice|bad)(?=\s|$)"),
                 Mode = ReadState(line, @"(?:^|\s)Mode:(AUTO|MAN)(?=\s|$)"),
+                Protocol2 = Regex.IsMatch(line, @"(?:^|\s)Protocol:2(?=\s|$)"),
+                AppliedMask = int.TryParse(ReadState(line, @"(?:^|\s)AlarmMask:([0-9A-F])(?=\s|$)"),
+                    NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int mask) ? (int?)mask : null,
                 Warning = Regex.IsMatch(line, @"(?:^|\s)Warning$")
             };
             if (frame.Temp == null && frame.Hum == null && frame.Soil == null && frame.Light == null
@@ -1517,15 +1472,20 @@ namespace DHT11
             return null;
         }
 
+        private bool IsReportCurrent(DateTime now)
+        {
+            return _serialPort.IsOpen && !_awaitingFrame && _lastReportAt.HasValue
+                && now - _lastReportAt.Value < ReportTimeout;
+        }
+
         private void RefreshReportStatus()
         {
             DateTime now = DateTime.UtcNow;
             bool connected = _serialPort.IsOpen;
-            bool current = connected && !_awaitingFrame && _lastReportAt.HasValue
-                && now - _lastReportAt.Value < ReportTimeout;
-            if (_pendingMode != null && now - _modeRequestedAt >= ReportTimeout)
+            bool current = IsReportCurrent(now);
+            if (_pendingCommand != null && now - _commandRequestedAt >= ReportTimeout)
             {
-                _pendingMode = null;
+                _pendingCommand = null;
                 _modeFeedback = "未收到设备确认";
                 LogMessage(_modeFeedback);
             }
@@ -1541,8 +1501,8 @@ namespace DHT11
             modeStatusLabel.Top = _modeFeedback == null ? 26 : 14;
             int selection = !current ? -1 : _modeStatus == "MAN" ? 1 : _modeStatus == "AUTO" ? 0 : -1;
             modeSegment.SelectedIndex = selection;
-            modeSegment.Enabled = connected && _pendingMode == null;
-            bool manual = selection == 1 && _pendingMode == null;
+            modeSegment.Enabled = connected && _pendingCommand == null && (_latestFrame?.Protocol2 != true || current);
+            bool manual = selection == 1 && _pendingCommand == null;
             servoOnButton.Enabled = servoOffButton.Enabled = motorOnButton.Enabled = motorOffButton.Enabled = manual;
         }
 
@@ -1989,17 +1949,25 @@ namespace DHT11
         // MQTT连接按钮点击事件
         private async void MqttConnectButton_Click(object sender, EventArgs e)
         {
+            await ConnectMqttAsync(true);
+        }
+
+        private async Task ConnectMqttAsync(bool showErrors)
+        {
+            if (_mqttConnecting || _mqttClient.IsConnected) return;
+            _mqttConnecting = true;
+            mqttConnectButton.Enabled = false;
             try
             {
                 if (string.IsNullOrWhiteSpace(mqttBrokerTextBox.Text))
                 {
-                    MessageBox.Show("请输入MQTT服务器地址!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (showErrors) MessageBox.Show("请输入MQTT服务器地址!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
                 if (string.IsNullOrWhiteSpace(mqttTopicTextBox.Text))
                 {
-                    MessageBox.Show("请输入MQTT发布主题!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (showErrors) MessageBox.Show("请输入MQTT发布主题!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -2012,13 +1980,22 @@ namespace DHT11
 
                 if (!TryParseBrokerAddress(brokerText, out server, out port))
                 {
-                    MessageBox.Show("MQTT服务器地址格式不正确, 正确示例: 192.168.1.5:1883", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (showErrors) MessageBox.Show("MQTT服务器地址格式不正确, 正确示例: 192.168.1.5:1883", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
                 // 读取发布主题和订阅主题
                 _mqttPublishTopic = mqttTopicTextBox.Text.Trim();
                 _mqttSubscribeTopic = mqttSubscribeTopicTextBox.Text.Trim();
+
+                if (_mqttPublishTopic.IndexOfAny(new[] { '#', '+', '\0' }) >= 0
+                    || _mqttSubscribeTopic.IndexOfAny(new[] { '#', '+', '\0' }) >= 0
+                    || _mqttSubscribeTopic == _mqttPublishTopic || _mqttSubscribeTopic == _mqttPublishTopic + "/config")
+                {
+                    LogMessage("MQTT 主题必须是不同的具体主题，且控制主题不能占用配置主题。", warningColor);
+                    if (showErrors) MessageBox.Show("请填写不同的具体主题，控制主题不能与报警配置主题重合。", "MQTT 设置");
+                    return;
+                }
 
                 UpdateMqttStatus("连接中...", Color.Orange);
                 LogMessage($"正在连接MQTT服务器: {mqttBrokerTextBox.Text}");
@@ -2045,6 +2022,19 @@ namespace DHT11
                     LogMessage($"MQTT连接成功: {mqttBrokerTextBox.Text}", Color.Green);
                     LogMessage($"发布主题: {_mqttPublishTopic}");
 
+                    try
+                    {
+                        SaveSettings("mqtt.json", new BrokerSettings
+                        {
+                            Address = brokerText, DataTopic = _mqttPublishTopic, ControlTopic = _mqttSubscribeTopic
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        LogMessage("保存 MQTT 连接设置失败：" + ex.Message, warningColor);
+                    }
+                    await PublishAlarmConfigAsync();
+
                     // 订阅主题
                     if (!string.IsNullOrWhiteSpace(_mqttSubscribeTopic))
                     {
@@ -2055,14 +2045,19 @@ namespace DHT11
                 {
                     UpdateMqttStatus("连接失败", Color.Red);
                     LogMessage($"MQTT连接失败: {result.ResultCode}", Color.Red);
-                    MessageBox.Show($"MQTT连接失败: {result.ResultCode}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    if (showErrors) MessageBox.Show($"MQTT连接失败: {result.ResultCode}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
             catch (Exception ex)
             {
                 UpdateMqttStatus("连接失败", Color.Red);
                 LogMessage($"MQTT连接异常: {ex.Message}", Color.Red);
-                MessageBox.Show($"连接MQTT服务器失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (showErrors) MessageBox.Show($"连接MQTT服务器失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _mqttConnecting = false;
+                if (!IsDisposed) mqttConnectButton.Enabled = !_mqttClient.IsConnected;
             }
         }
 
@@ -2106,19 +2101,20 @@ namespace DHT11
                 if (_mqttClient == null || !_mqttClient.IsConnected || !_mqttAutoPublish) return;
 
                 string mode = frame.Mode == "MAN" ? "manual" : frame.Mode == "AUTO" ? "auto" : null;
-                string jsonData = $@"{{
-    ""timestamp"": ""{frame.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)}"",
-    ""temperature"": {frame.Temp?.ToString("F1", CultureInfo.InvariantCulture) ?? "null"},
-    ""humidity"": {frame.Hum?.ToString("F1", CultureInfo.InvariantCulture) ?? "null"},
-    ""soilMoisture"": {frame.Soil?.ToString(CultureInfo.InvariantCulture) ?? "null"},
-    ""lightPercent"": {frame.Light?.ToString(CultureInfo.InvariantCulture) ?? "null"},
-    ""airQuality"": {JsonState(frame.Air)},
-    ""servoStatus"": {JsonState(frame.Servo)},
-    ""motorStatus"": {JsonState(frame.Motor)},
-    ""mode"": {JsonState(mode)},
-    ""alarmType"": ""{frame.Alarm}"",
-    ""hasAlarm"": {(frame.Alarm == "正常" ? "false" : "true")}
-}}";
+                var alarmStatus = new Dictionary<string, string>
+                {
+                    ["temperature"] = frame.TempAlarm, ["humidity"] = frame.HumAlarm,
+                    ["soilMoisture"] = frame.SoilAlarm, ["smoke"] = frame.SmokeAlarm
+                };
+                string jsonData = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new
+                {
+                    timestamp = frame.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                    temperature = frame.Temp, humidity = frame.Hum, soilMoisture = frame.Soil, lightPercent = frame.Light,
+                    airQuality = frame.Air, servoStatus = frame.Servo, motorStatus = frame.Motor, mode,
+                    alarmType = frame.Alarm, hasAlarm = frame.DesiredMask != 0, configVersion = frame.ConfigVersion,
+                    alarmStatus, alarms = alarmStatus.Where(item => item.Value == "alarm").Select(item => item.Key).ToArray(),
+                    alarmMask = frame.DesiredMask, deviceAlarmMask = frame.AppliedMask
+                });
 
                 var message = new MqttApplicationMessageBuilder()
                     .WithTopic(_mqttPublishTopic)
@@ -2134,11 +2130,6 @@ namespace DHT11
             {
                 LogMessage($"MQTT发布数据失败: {ex.Message}", Color.Red);
             }
-        }
-
-        private static string JsonState(string value)
-        {
-            return value == null ? "null" : "\"" + value + "\"";
         }
 
         // 更新MQTT连接状态标签
@@ -2195,7 +2186,7 @@ namespace DHT11
                     e.ApplicationMessage.PayloadSegment.Count).Trim();
 
                 // 只处理订阅的控制主题, 防止其他发布者的消息被误转发到串口
-                if (topic != _mqttSubscribeTopic)
+                if (topic != _mqttSubscribeTopic || e.ApplicationMessage.Retain)
                 {
                     return Task.CompletedTask;
                 }
@@ -2219,25 +2210,7 @@ namespace DHT11
 
                     LogMessage($"[MQTT接收] 主题:{topic} 消息:{payload}", Color.Purple);
 
-                    // 将MQTT消息通过串口发送到单片机
-                    if (_serialPort != null && _serialPort.IsOpen)
-                    {
-                        try
-                        {
-                            var sentAt = DateTime.UtcNow;
-                            _serialPort.WriteLine(payload);
-                            TrackModeRequest(payload, sentAt);
-                            LogMessage($"[转发到串口] {payload}", Color.Blue);
-                        }
-                        catch (TimeoutException)
-                        {
-                            LogMessage($"[串口写入超时] {_serialPort.PortName} 未能发送指令 {payload}。请检查接线及串口是否接到 STM32 或虚拟串口对端。", Color.Red);
-                        }
-                    }
-                    else
-                    {
-                        LogMessage("串口未连接，无法转发消息", Color.Orange);
-                    }
+                    SendSerialCommand(payload, false);
                 });
             }
             catch (Exception ex)
@@ -2253,26 +2226,45 @@ namespace DHT11
         #region 设备控制方法
 
         // 发送串口命令
-        private void SendSerialCommand(string command)
+        private void SendSerialCommand(string command, bool local = true)
+        {
+            var now = DateTime.UtcNow;
+            bool current = IsReportCurrent(now);
+            string reason = !_serialPort.IsOpen ? "串口未连接"
+                : _pendingCommand != null ? "上一条指令仍在等待设备回报"
+                : _latestFrame?.Protocol2 == true && !current ? "请等待设备重新上报"
+                : !command.StartsWith("mode-", StringComparison.Ordinal) && (!current || _modeStatus != "MAN")
+                    ? "请等待设备回报手动模式" : null;
+            if (reason != null)
+            {
+                LogMessage($"{command} 未发送：{reason}", warningColor);
+                if (local) MessageBox.Show(this, reason, "设备控制");
+                return;
+            }
+
+            _pendingCommand = command;
+            _commandSent = false;
+            _commandRequestedAt = now;
+            _modeFeedback = "等待设备回报";
+            // 新协议每个上报周期只发一条命令，避免覆盖固件单行接收缓存。
+            if (_latestFrame?.Protocol2 != true) WritePendingCommand();
+            RefreshReportStatus();
+        }
+
+        private void WritePendingCommand()
         {
             try
             {
-                if (_serialPort != null && _serialPort.IsOpen)
-                {
-                    var sentAt = DateTime.UtcNow;
-                    _serialPort.WriteLine(command);
-                    TrackModeRequest(command, sentAt);
-                    LogMessage($"发送命令: {command}", Color.Blue);
-                }
-                else
-                {
-                    MessageBox.Show("串口未连接!", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                _serialPort.WriteLine(_pendingCommand);
+                _commandSent = true;
+                _commandRequestedAt = DateTime.UtcNow;
+                LogMessage("发送命令：" + _pendingCommand, Color.Blue);
             }
             catch (Exception ex)
             {
-                LogMessage($"发送命令失败: {ex.Message}", Color.Red);
-                MessageBox.Show($"发送命令失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                _modeFeedback = "指令写入失败";
+                LogMessage($"{_serialPort.PortName} {_pendingCommand} 写入失败：{ex.Message}", dangerColor);
+                _pendingCommand = null;
             }
         }
 
@@ -2281,13 +2273,18 @@ namespace DHT11
             SendSerialCommand(index == 0 ? "mode-0" : "mode-1");
         }
 
-        private void TrackModeRequest(string command, DateTime sentAt)
+        private static bool CommandMatched(FrameData frame, string command)
         {
-            if (command != "mode-0" && command != "mode-1") return;
-            _pendingMode = command == "mode-0" ? "AUTO" : "MAN";
-            _modeRequestedAt = sentAt;
-            _modeFeedback = "等待设备回报";
-            RefreshReportStatus();
+            switch (command)
+            {
+                case "mode-0": return frame.Mode == "AUTO";
+                case "mode-1": return frame.Mode == "MAN";
+                case "DUOJ-0": return frame.Servo == "OFF";
+                case "DUOJ-1": return frame.Servo == "ON";
+                case "MOTOR-0": return frame.Motor == "OFF";
+                case "MOTOR-1": return frame.Motor == "ON";
+                default: return false;
+            }
         }
 
         // 舵机关按钮

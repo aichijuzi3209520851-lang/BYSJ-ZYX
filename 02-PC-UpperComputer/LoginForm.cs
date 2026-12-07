@@ -8,13 +8,13 @@ namespace DHT11
 {
     /// <summary>
     /// 登录窗口: 整窗温室实拍背景 + 居中白色圆角卡片, 体现"智能温室大棚监测系统"产品形象。
-    /// 纯代码构建(不建 Designer 文件)。账号口令硬编码为 admin/admin, 与本项目
+    /// 纯代码构建(不建 Designer 文件)。账号口令硬编码，与本项目
     /// 「单机演示 + 上位机本地鉴权」的定位匹配; 若将来要接真实鉴权, 只需替换 ValidateCredentials。
     /// </summary>
     public class LoginForm : Form
     {
-        private const string DefaultUser = "admin";
-        private const string DefaultPassword = "admin";
+        private const string DefaultUser = "zyx";
+        private const string DefaultPassword = "zyx";
 
         private RoundedTextBox userTextBox;
         private RoundedTextBox passwordTextBox;
@@ -97,7 +97,7 @@ namespace DHT11
                 Location = new Point(0, 306),
                 Size = new Size(360, 20),
                 TextAlign = ContentAlignment.MiddleCenter,
-                Text = "演示环境 · 默认账号 admin / 密码 admin",
+                Text = $"演示环境 · 默认账号 {DefaultUser} / 密码 {DefaultPassword}",
                 Font = AppTheme.FontUi(8.5F),
                 ForeColor = AppTheme.TextTertiary,
                 BackColor = Color.Transparent

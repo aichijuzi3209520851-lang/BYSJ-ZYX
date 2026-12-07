@@ -1395,8 +1395,11 @@ namespace IotLinkLab
                 if (isControl)
                 {
                     Log($"[下行] {topic} <- {payload.Trim()}", Theme.LogWarn);
-                    _simTab.HandleControlCommand(payload.Trim());
-                    SyncDeviceEcho();
+                    if (!_simTab.UsesPcPolicy)
+                    {
+                        _simTab.HandleControlCommand(payload.Trim());
+                        SyncDeviceEcho();
+                    }
                 }
                 UpdateDataStat();
             });
@@ -1412,7 +1415,7 @@ namespace IotLinkLab
                     Direction = "上行",
                     Topic = topic,
                     Frame = frame,
-                    Payload = json,
+                    Payload = _simTab.UsesPcPolicy ? "" : json,
                     Temp = fd.HasTempHum ? fd.Temp : null,
                     Hum = fd.HasTempHum ? fd.Hum : null,
                     Soil = fd.Soil, Light = fd.Light, Raw = fd.Raw,
@@ -1421,6 +1424,7 @@ namespace IotLinkLab
                 });
                 UpdateDataStat();
 
+                if (_simTab.UsesPcPolicy) return;
                 if (_link.IsConnected && topic.Length > 0)
                 {
                     try
@@ -1436,6 +1440,7 @@ namespace IotLinkLab
             });
 
             _simTab.Log += msg => SafeInvoke(() => Log(msg, Theme.TextSecondary));
+            _simTab.SerialCommandApplied += SyncDeviceEcho;
             _simTab.SerialStateChanged += state => SafeInvoke(() => _statusSerial.Text = "串口 " + state);
 
             _monTab.SubscribeRequested += topic => SafeInvoke(async () =>
