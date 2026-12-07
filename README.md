@@ -23,6 +23,8 @@
 | --- | --- |
 | ![上位机收到串口数据，显示环境数值、趋势曲线和日志](./tupian/屏幕截图%202026-12-06%20231410.png) | ![调试台的发送设置、帧预览、JSON 载荷和运行日志](./tupian/屏幕截图%202026-12-06%20232056.png) |
 
+上位机实拍窗口为 v2.5.0.0，[当前安装包为 2.5.1](./02-PC-UpperComputer/README.md)。
+
 [查看全部 10 张截图与联调步骤](./tupian/README.md)
 
 ## 各司其职
@@ -51,7 +53,7 @@
 | **上行 · 环境与状态** | STM32 → 9600 波特串口文本帧 → 上位机解析为 JSON → EMQX 转发 `green/data` → 小程序显示读数和设备状态 |
 | **下行 · 控制指令** | 小程序发布 `green/control` → EMQX 转发 → 上位机将合法纯文本指令写入串口 → STM32 执行 → 状态随之后的上行帧回报 |
 
-**电脑端连 `1883`（MQTT TCP），小程序连 `8083`（MQTT WebSocket，路径 `/mqtt`），浏览器用 `18083` 打开管理后台。** 实际订阅由上位机、小程序和调试台等客户端建立。Dashboard 的 WebSocket 客户端可以另订阅 `green/data` 或 `green/control` 观察报文。
+**电脑端连 `1883`（MQTT TCP），小程序连 `8083`（MQTT WebSocket，路径 `/mqtt`），浏览器通常用 `18083` 打开管理后台。** 实际订阅由上位机、小程序和调试台等客户端建立。Dashboard 的 WebSocket 客户端可以另订阅 `green/data` 或 `green/control` 观察报文。
 
 ### 没有硬件时的两种接法
 
@@ -146,22 +148,7 @@ Temp:26C   Humi:60%RH   Soil:35%(raw=1200)  Light:72%  Servo:OFF Motor:OFF  Mode
 
 ### 2. 启动 EMQX 服务器
 
-安装版已把服务端放在启动器旁，从开始菜单可启动、查看状态和停止。下面说明手动部署发行包时的目录配置。
-
-`03-EMQX-Server` 内的启动器可自动定位并启动 EMQX（默认路径 `D:\EMQX-MQTT\emqx-5.0.26-windows-amd64`，
-也识别 `D:\EMQX\emqx-*`；找不到时可在启动器同目录写 `emqx-path.txt` 指定 `bin` 路径）：
-
-- 双击 `MQTT.exe` → 启动并打开 Web 控制台（`http://localhost:18083`，admin/public）
-- 命令行 `MQTT.exe status` / `MQTT.exe stop` → 查看状态 / 停止服务器
-
-> Dashboard 端口由 `etc/emqx.conf` 的 `dashboard.listeners.http.bind` 决定，启动器会自动读取。
-> 默认使用 **18083**。若启动报 `eacces`，可先检查端口是否落入 Windows 排除区间。确认被排除时，可将后台端口改为可用端口，例如 18200。详见
-> [`03-EMQX-Server/README.md`](./03-EMQX-Server/README.md) 的「端口被 Windows 保留」一节。
-
-EMQX 发行包（52MB）已作为仓库 Release 附件提供：
-**[⬇️ emqx-5.0.26-windows-amd64.zip 一键下载](https://github.com/aichijuzi3209520851-lang/BYSJ-ZYX/releases/download/emqx-5.0.26/emqx-5.0.26-windows-amd64.zip)**
-（也可从 [EMQX 官网](https://www.emqx.io/zh/downloads) 下载 5.0.26 Windows amd64 版本）
-解压到 D 盘 1~2 级浅层目录（深路径会导致 Erlang 启动异常）。防火墙需放行 **1883 / 8083 / 18083** 端口。
+安装后双击桌面「启动 EMQX」，在启动器打开的 Dashboard 管理服务。开始菜单也提供「查看 EMQX 状态」和「停止 EMQX」。管理端口默认 `18083`，改动后以实际配置和启动器输出为准。[EMQX 下载、地址配置与端口排查](./03-EMQX-Server/README.md)
 
 ### 3. 运行 PC 上位机
 
@@ -199,10 +186,10 @@ Visual Studio 2019+ 打开 `02-PC-UpperComputer/DHT11.csproj`（NuGet 会自动�
 
 - [固件说明与引脚表](./01-STM32-Firmware/README.md)
 - [固件 FreeRTOS 版（`rtos-backup` 分支）](https://github.com/aichijuzi3209520851-lang/STM32-IoT-Greenhouse/tree/rtos-backup)
-- [上位机 MQTT 使用说明](./02-PC-UpperComputer/MQTT功能使用说明.md)
+- [上位机安装与串口、MQTT 联调](./02-PC-UpperComputer/README.md)
 - [EMQX 部署与一键启动器](./03-EMQX-Server/README.md)
 - [小程序说明](./04-WeChat-Miniprogram/README.md)
-- [MQTT 连接故障排查](./04-WeChat-Miniprogram/MQTT连接故障排查.md) / [真机调试指南](./04-WeChat-Miniprogram/真机调试MQTT连接指南.md)
+- [小程序真机联调](./docs/智能温室操作手册.md#mobile) / [串口、MQTT 和设备回报排查](./docs/智能温室操作手册.md#faults)
 - [物联网链路调试台（无硬件联调）](./05-Testing-Tool/README.md)
 - [项目联调截图与插图来源](./tupian/README.md)
 - [Windows 安装包构建与联调说明](./packaging/windows/README.md)
